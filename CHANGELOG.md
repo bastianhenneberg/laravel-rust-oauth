@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.2 – 2026-12-07
+
+### Fixed
+
+- A deleted holder left its clients, grants and authorization codes behind, a client acting for a deleted service
+  account with its secret's hash among them. Forgetting the holder with `forget_token_holder()` of
+  `laravel-rust-api-tokens` 0.3.1, which this release requires, now removes them in the same transaction.
+
+### Added
+
+- `RevokedBecause::HolderDeleted`, the reason a grant ends when whoever gave it is deleted.
+
 ## 0.1.1 – 2026-12-07
 
 ### Fixed

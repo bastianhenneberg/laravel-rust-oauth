@@ -133,6 +133,13 @@ fn the_pages_of_the_packages_are_current() {
 
 `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token.
 
+## Deleting a holder
+
+Clients, grants and authorization codes keep their holder's kind and key, as tokens do. Where a holder is deleted,
+call `forget_token_holder()` from `laravel-rust-api-tokens` in the same transaction: the grants the holder gave end
+(`GrantRevoked` with the reason `HolderDeleted`), the clients acting for it are removed (`ClientDeleted`), and its
+codes not yet exchanged are deleted.
+
 ## Translations
 
 The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; override any of it under the same key in your shared translations. The errors of registering and consenting are English sentences, listed in `MESSAGES` by a name with the prefix `oauth_`. The errors of the token endpoint are OAuth's codes, for programs.

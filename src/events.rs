@@ -115,4 +115,6 @@ pub enum RevokedBecause {
     ClientRemoved,
     /// Its client got a new secret: whoever held the old one is out.
     SecretRotated,
+    /// Whoever gave it was deleted.
+    HolderDeleted,
 }

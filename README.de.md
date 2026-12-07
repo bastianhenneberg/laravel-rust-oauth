@@ -133,6 +133,13 @@ fn the_pages_of_the_packages_are_current() {
 
 `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token.
 
+## Einen Inhaber löschen
+
+Clients, Freigaben und Autorisierungscodes merken sich Art und Schlüssel ihres Inhabers, wie Tokens. Wo ein Inhaber
+gelöscht wird, rufe in derselben Transaktion `forget_token_holder()` aus `laravel-rust-api-tokens` auf: Die Freigaben,
+die er gegeben hat, enden (`GrantRevoked` mit dem Grund `HolderDeleted`), die Clients, die für ihn handeln, werden
+entfernt (`ClientDeleted`), und seine noch nicht eingelösten Codes werden gelöscht.
+
 ## Übersetzungen
 
 Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; überschreibe jeden unter demselben Schlüssel in deinen geteilten Übersetzungen. Die Fehler beim Eintragen und Zustimmen sind englische Sätze, in `MESSAGES` mit einem Namen mit dem Präfix `oauth_` gelistet:

@@ -43,6 +43,18 @@ pub(crate) struct Issued {
 /// or may give none of the scopes any more.
 pub(crate) type Issuer = fn(Holder, Issue) -> Boxed<'static, Option<Issued>>;
 
+/// Whether there is a holder stored as kind and key, of the type that knows it.
+pub(crate) type Finder = fn(Holder) -> Boxed<'static, bool>;
+
+/// The functions that know the holders of clients acting on their own.
+#[derive(Clone, Copy)]
+pub(crate) struct Services {
+    /// Issues for them.
+    pub(crate) issue: Issuer,
+    /// Finds one, to register a client acting for it.
+    pub(crate) exists: Finder,
+}
+
 /// The functions that know the application's holder types.
 #[derive(Clone, Copy)]
 pub(crate) struct Holders {
@@ -50,8 +62,8 @@ pub(crate) struct Holders {
     pub(crate) signed_in: for<'a> fn(&'a Request, &'a [Ability]) -> Boxed<'a, Option<Person>>,
     /// Issues for people, who consented in the browser.
     pub(crate) people: Issuer,
-    /// Issues for the holders of clients acting on their own, when the application has any.
-    pub(crate) services: Option<Issuer>,
+    /// The holders of clients acting on their own, when the application has any.
+    pub(crate) services: Option<Services>,
 }
 
 impl std::fmt::Debug for Holders {
@@ -73,7 +85,10 @@ impl Holders {
 
     pub(crate) fn with_services<S: HasApiTokens>(self) -> Self {
         Self {
-            services: Some(|holder, issue| Box::pin(issue_for::<S>(holder, issue))),
+            services: Some(Services {
+                issue: |holder, issue| Box::pin(issue_for::<S>(holder, issue)),
+                exists: |holder| Box::pin(exists::<S>(holder)),
+            }),
             ..self
         }
     }
@@ -105,6 +120,16 @@ async fn grantable<H: HasApiTokens>(holder: &H, scopes: &[Ability]) -> laravel::
     let given = holder.grantable(scopes.to_vec()).await?;
 
     Ok(scopes.iter().copied().filter(|scope| given.contains(scope)).collect())
+}
+
+async fn exists<H: HasApiTokens>(holder: Holder) -> laravel::Result<bool> {
+    let Ok(key) = H::Key::try_from(holder.id) else {
+        return Ok(false);
+    };
+
+    Ok(H::find_token_holder(&holder.kind, key)
+        .await?
+        .is_some_and(|found| found.holder_kind() == holder.kind))
 }
 
 async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Option<Issued>> {

@@ -40,9 +40,15 @@ async fn registering_rotating_and_removing_a_client_is_told(_app: Application) -
             && event.holder_id == Some(account.id)
     });
     new.client.rotate_secret().await?;
-    events.assert_dispatched_where::<ClientSecretRotated>(|event| event.client_id == new.client.client_id);
+    events.assert_dispatched_where::<ClientSecretRotated>(|event| {
+        event.client_id == new.client.client_id && event.holder_id == Some(account.id)
+    });
     new.client.remove().await?;
-    events.assert_dispatched_where::<ClientDeleted>(|event| event.name == "Import");
+    events.assert_dispatched_where::<ClientDeleted>(|event| {
+        event.name == "Import"
+            && event.holder_type.as_deref() == Some("service_account")
+            && event.holder_id == Some(account.id)
+    });
 
     Ok(())
 }

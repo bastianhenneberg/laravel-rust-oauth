@@ -5,22 +5,70 @@ use laravel::console::{Console, command};
 
 use crate::client::{Client, ClientKind};
 use crate::grant;
+use crate::holders::{Holder, Holders};
 
-/// Register a public client, such as an agent that can't keep a secret, and show its `client_id`.
+/// Register a client and show its `client_id`: a public one, such as an agent that can't keep a secret, with the
+/// addresses it may be sent back to, or a confidential one acting for a holder, such as a service account, whose
+/// secret is shown once.
 #[command("oauth:client")]
 pub async fn register(
     /// What people see on the consent page, such as "Claude Code".
     name: String,
     /// An address it may be sent back to after a consent; repeat it for more.
-    #[arg(long = "redirect-uri", required = true)]
+    #[arg(
+        long = "redirect-uri",
+        required_unless_present = "acting_for",
+        conflicts_with = "acting_for"
+    )]
     redirect_uris: Vec<String>,
+    /// The holder a confidential client acts for, as its kind and key, such as `service_account:7`.
+    #[arg(long = "acting-for")]
+    acting_for: Option<String>,
     console: &mut Console,
 ) -> laravel::Result<()> {
-    let new = Client::public(name, redirect_uris).await?;
+    let Some(acting_for) = acting_for else {
+        let new = Client::public(name, redirect_uris).await?;
+        console.success(format!("Client {} registered. Its client_id:", new.client.name));
+        console.line(&new.client.client_id);
+        return Ok(());
+    };
+
+    let holder = holder_named(&acting_for).await?;
+    let new = Client::acting_for_stored(holder, name).await?;
     console.success(format!("Client {} registered. Its client_id:", new.client.name));
     console.line(&new.client.client_id);
+    if let Some(secret) = new.secret {
+        console.success("Its secret, shown only now:");
+        console.line(secret.expose());
+    }
 
     Ok(())
+}
+
+/// The holder `kind:key` names, if the application lets clients act for it and it exists.
+async fn holder_named(acting_for: &str) -> laravel::Result<Holder> {
+    let unknown = || laravel::abort_with(404, format!("There is no holder `{acting_for}` a client may act for."));
+    let Some((kind, id)) = acting_for.rsplit_once(':') else {
+        return Err(laravel::abort_with(
+            422,
+            format!("`{acting_for}` isn't a kind and key, such as `service_account:7`."),
+        ));
+    };
+    let Ok(id) = id.parse::<i64>() else {
+        return Err(unknown());
+    };
+    let holder = Holder {
+        kind: kind.to_owned(),
+        id,
+    };
+    let Some(services) = laravel::resolve::<Holders>().await?.services else {
+        return Err(unknown());
+    };
+    if !(services.exists)(holder.clone()).await? {
+        return Err(unknown());
+    }
+
+    Ok(holder)
 }
 
 /// List the registered clients and those that described themselves.
@@ -31,7 +79,7 @@ pub async fn list(console: &mut Console) -> laravel::Result<()> {
         console.info("No clients yet.");
         return Ok(());
     }
-    let rows: Vec<[String; 3]> = clients
+    let rows: Vec<[String; 4]> = clients
         .into_iter()
         .map(|client| {
             let kind = match client.kind {
@@ -39,10 +87,13 @@ pub async fn list(console: &mut Console) -> laravel::Result<()> {
                 ClientKind::Document => "document",
                 ClientKind::Confidential => "confidential",
             };
-            [client.client_id, client.name, kind.to_owned()]
+            let acting_for = client
+                .holder()
+                .map_or_else(String::new, |holder| format!("{}:{}", holder.kind, holder.id));
+            [client.client_id, client.name, kind.to_owned(), acting_for]
         })
         .collect();
-    console.table(["client_id", "Name", "Kind"], rows);
+    console.table(["client_id", "Name", "Kind", "Acting for"], rows);
 
     Ok(())
 }

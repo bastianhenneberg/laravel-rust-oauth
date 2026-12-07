@@ -98,13 +98,14 @@ Wer welchen Scope geben darf, beantwortet `HasApiTokens::may_grant` deiner Inhab
 ```rust,ignore
 let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
 let service = Client::acting_for(&account, "Nächtlicher Import")?.await?; // service.secret, einmal gezeigt
+let seine = Client::acting_for_holder(&account).await?; // vor dem Ändern `client.is_acting_for(&account)` prüfen
 ```
 
-oder mit `laravel oauth:client`, `oauth:clients`, `oauth:rotate-secret` und `oauth:delete-client`.
+oder mit `laravel oauth:client`, `oauth:client "Nächtlicher Import" --acting-for service_account:7`, `oauth:clients`, `oauth:rotate-secret` und `oauth:delete-client`.
 
 Mit laravel-rust-mcp-access sorgen zwei Dinge dafür, dass die Zustimmungsseite anbietet, was das Token-Formular anbietet:
 
-- Beantworte `may_grant` für die Fähigkeit eines Bereichs mit `McpHolder::may_reach`: mcp-access fragt beides, dieses Paket nur `may_grant`.
+- Beantworte `may_grant` mit `laravel_rust_mcp_access::may_grant`, das einen Bereich nur dem gibt, der ihn erreicht: mcp-access fragt beides, dieses Paket nur `may_grant`.
 - Gib die Übersetzung von `mcp-access.tokens.write` an deine Seiten weiter, die Beschriftung des Scopes `mcp:write`.
 
 ## 6. Einschalten

@@ -98,13 +98,14 @@ Who may give which scope is what `HasApiTokens::may_grant` of your holders answe
 ```rust,ignore
 let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
 let service = Client::acting_for(&account, "Nightly import")?.await?; // service.secret, shown once
+let theirs = Client::acting_for_holder(&account).await?; // check `client.is_acting_for(&account)` before changing one
 ```
 
-or with `laravel oauth:client`, `oauth:clients`, `oauth:rotate-secret` and `oauth:delete-client`.
+or with `laravel oauth:client`, `oauth:client "Nightly import" --acting-for service_account:7`, `oauth:clients`, `oauth:rotate-secret` and `oauth:delete-client`.
 
 With laravel-rust-mcp-access, two things make the consent page offer what the token form offers:
 
-- Answer `may_grant` for an area's ability with `McpHolder::may_reach`: mcp-access asks both, this package only `may_grant`.
+- Answer `may_grant` with `laravel_rust_mcp_access::may_grant`, which gives an area only to who reaches it: mcp-access asks both, this package only `may_grant`.
 - Share the translation of `mcp-access.tokens.write` with your pages, the label of the `mcp:write` scope.
 
 ## 6. Switch it on

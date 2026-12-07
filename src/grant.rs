@@ -215,7 +215,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
 pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, resource: &str) -> Answer {
     let settings = laravel::resolve::<Settings>().await?;
     let holders = *laravel::resolve::<Holders>().await?;
-    let (Some(holder), Some(services)) = (client.holder(), holders.services) else {
+    let (Some(holder), Some(services)) = (client.holder(), holders.services.map(|services| services.issue)) else {
         return Ok(Err(OAuthError::UnauthorizedClient));
     };
 
@@ -479,11 +479,8 @@ impl Grant {
             let client = Client::query().find(current.oauth_client_id).await?;
             let revoked = GrantRevoked {
                 grant_id: self.id,
-                client_id: client
-                    .as_ref()
-                    .map(|client| client.client_id.clone())
-                    .unwrap_or_default(),
-                client_name: client.map(|client| client.name).unwrap_or_default(),
+                client_id: client.as_ref().map_or_default(|client| client.client_id.clone()),
+                client_name: client.map_or_default(|client| client.name),
                 holder_type: current.holder_type.clone(),
                 holder_id: current.holder_id,
                 reason,

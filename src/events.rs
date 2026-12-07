@@ -36,6 +36,10 @@ pub struct ClientSecretRotated {
     pub client_id: String,
     /// Its name.
     pub name: String,
+    /// What kind of holder a confidential client acts for.
+    pub holder_type: Option<String>,
+    /// Whom a confidential client acts for.
+    pub holder_id: Option<i64>,
 }
 
 /// A client was removed, and with it every grant it had.
@@ -46,6 +50,10 @@ pub struct ClientDeleted {
     pub client_id: String,
     /// Its name.
     pub name: String,
+    /// What kind of holder a confidential client acts for.
+    pub holder_type: Option<String>,
+    /// Whom a confidential client acts for.
+    pub holder_id: Option<i64>,
 }
 
 /// A client got access: a person's consent was exchanged for tokens, or a confidential client got its first token.

@@ -21,12 +21,12 @@ to an application's MCP server in the browser instead of with a copied token.
   with `client_secret_basic` or `client_secret_post`.
 - Clients named by the URL of a metadata document they publish (Client ID Metadata Document), fetched over HTTPS from
   public addresses only, and public and confidential clients the application registers: `Client::public`,
-  `Client::acting_for`, `rotate_secret`, `remove`.
+  `Client::acting_for`, `acting_for_holder`, `is_acting_for`, `rotate_secret`, `remove`.
 - Revocation (RFC 7009) and the server's metadata (RFC 8414).
 - The page of connected agents, where people end what they allowed; revoking an agent's API token anywhere ends its
   grant too. `connections_of` and `disconnect` do the same for any holder, such as for a tool of an MCP server.
 - Events: `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted`, `GrantRevoked`.
-- Console commands: `oauth:client`, `oauth:clients`, `oauth:rotate-secret`, `oauth:delete-client`, `oauth:prune`.
+- Console commands: `oauth:client`, also for a confidential client with `--acting-for service_account:7`, `oauth:clients`, `oauth:rotate-secret`, `oauth:delete-client`, `oauth:prune`.
 - The feature flag `oauth`, on unless switched off.
 - With `ui`: the consent page, its error page and the page of connected agents, in English and German, written into an
   application with `laravel oauth:ui`, and `assert_ui_current`.

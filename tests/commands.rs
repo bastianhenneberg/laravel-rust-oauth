@@ -57,6 +57,53 @@ async fn the_operator_gives_a_confidential_client_a_new_secret(app: Application)
 }
 
 #[laravel::test(app = common::create)]
+async fn the_operator_registers_a_client_acting_for_a_service_account(app: Application) -> laravel::Result<()> {
+    let account = ServiceAccount::named("Import").await?;
+    let ada = User::named("Ada").await?;
+
+    app.command(&format!(
+        "oauth:client Nightly --acting-for service_account:{}",
+        account.id
+    ))
+    .await
+    .assert_successful()
+    .assert_output_contains("oauth_cs_");
+    let client = Client::query()
+        .first()
+        .await?
+        .unwrap_or_else(|| unreachable!("registered"));
+    assert_eq!(client.kind, ClientKind::Confidential);
+    assert!(client.is_acting_for(&account));
+    assert!(!client.is_acting_for(&ada));
+    app.command("oauth:clients")
+        .await
+        .assert_successful()
+        .assert_output_contains(&format!("service_account:{}", account.id));
+
+    // A person isn't a holder a client acts for, and neither is an account that isn't there, nor a key without kind.
+    for named in [
+        format!("user:{}", ada.id),
+        format!("service_account:{}", account.id + 1),
+        "service_account:x".to_owned(),
+        "Import".to_owned(),
+    ] {
+        app.command(&format!("oauth:client Other --acting-for {named}"))
+            .await
+            .assert_failed();
+    }
+    app.command(&format!(
+        "oauth:client Other --acting-for service_account:{} --redirect-uri http://localhost/callback",
+        account.id
+    ))
+    .await
+    .assert_failed();
+    app.command("oauth:client Other").await.assert_failed();
+    assert_eq!(Client::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn pruning_deletes_what_cant_be_used_any_more(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
     let client = agent().await?;

@@ -192,7 +192,8 @@ async fn a_service_account_that_may_no_longer_use_tokens_gets_none(app: Applicat
         .header("authorization", basic(&new.client.client_id, &secret))
         .form([("grant_type", "client_credentials")])
         .await;
-    assert_eq!(refused.json()["error"], "invalid_scope");
+    refused.assert_status(400);
+    assert_eq!(refused.json()["error"], "unauthorized_client");
     assert_eq!(ApiToken::query().count().await?, 0);
 
     Ok(())

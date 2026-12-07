@@ -49,9 +49,17 @@ pub(crate) struct Issued {
     pub(crate) scopes: Vec<Ability>,
 }
 
-/// Finds the holder stored as kind and key and issues a token for them; none when they are gone, may not use tokens,
-/// or may give none of the scopes any more.
-pub(crate) type Issuer = fn(Holder, Issue) -> Boxed<'static, Option<Issued>>;
+/// Why no token was issued.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// The holder is gone or may not use tokens, such as when it was deactivated.
+    Holder,
+    /// The holder may give none of the scopes any more.
+    Scopes,
+}
+
+/// Finds the holder stored as kind and key and issues a token for them, or says why not.
+pub(crate) type Issuer = fn(Holder, Issue) -> Boxed<'static, Result<Issued, Refused>>;
 
 /// Whether there is a holder stored as kind and key, of the type that knows it.
 pub(crate) type Finder = fn(Holder) -> Boxed<'static, bool>;
@@ -139,19 +147,19 @@ async fn exists<H: HasApiTokens>(holder: Holder) -> laravel::Result<bool> {
         .is_some_and(|found| found.holder_kind() == holder.kind))
 }
 
-async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Option<Issued>> {
+async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Result<Issued, Refused>> {
     let Ok(key) = H::Key::try_from(holder.id) else {
-        return Ok(None);
+        return Ok(Err(Refused::Holder));
     };
     let Some(found) = H::find_token_holder(&holder.kind, key).await? else {
-        return Ok(None);
+        return Ok(Err(Refused::Holder));
     };
     if Holder::of(&found)? != holder || !found.may_use_tokens().await? {
-        return Ok(None);
+        return Ok(Err(Refused::Holder));
     }
     let scopes = grantable(&found, &issue.scopes).await?;
     if scopes.is_empty() {
-        return Ok(None);
+        return Ok(Err(Refused::Scopes));
     }
 
     let token = found
@@ -161,5 +169,5 @@ async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Re
         .expires_in_minutes(issue.minutes)
         .await?;
 
-    Ok(Some(Issued { token, scopes }))
+    Ok(Ok(Issued { token, scopes }))
 }

@@ -22,7 +22,7 @@ routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::rou
 - **PKCE, genaue Adressen, der Aussteller.** Nur S256; Weiterleitungsadressen werden genau verglichen, eine Loopback-Adresse auf jedem Port (RFC 8252); jede Antwort trägt `iss` (RFC 9207). Eine Anfrage, deren Agent oder Adresse nicht vertrauenswürdig ist, wird auf der Seite beantwortet und nirgendwohin geschickt.
 - **Codes und Refresh-Tokens gelten einmal.** Ein Code lebt eine Minute. Ein Refresh-Token wird bei jeder Nutzung ersetzt, lebt 30 Tage unbenutzt, und eine Freigabe endet nach 90 Tagen. Kommt ein Code oder Refresh-Token wieder, endet alles, was er gab (RFC 9700).
 - **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und jede Erneuerung fragt neu.
-- **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`).
+- **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`), solange `may_use_tokens` seines Inhabers Ja sagt; sonst lautet die Antwort `unauthorized_client`.
 - **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso.
 - **Geschütztes Abrufen.** Ein Beschreibungsdokument wird per HTTPS nur von öffentlichen Adressen geholt, ohne Weiterleitung und Proxy, höchstens 5 KiB in 5 Sekunden, und eine Stunde behalten.
 

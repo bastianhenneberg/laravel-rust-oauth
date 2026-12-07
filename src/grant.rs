@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::Client;
 use crate::error::OAuthError;
 use crate::events::{AccessGranted, GrantRevoked, RevokedBecause};
-use crate::holders::{Holder, Holders, Issue, Issued, Issuer};
+use crate::holders::{Holder, Holders, Issue, Issued, Issuer, Refused};
 use crate::pkce;
 use crate::scope;
 use crate::secret::{self, PlainSecret, SecretHash};
@@ -195,7 +195,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             return Ok(Err(OAuthError::InvalidGrant));
         }
         let scopes = scope::from_names(&code.scopes.0, &settings);
-        let Some(grant) = start(client, holder, &code.resource, &scopes, &settings, holders.people).await? else {
+        let Ok(grant) = start(client, holder, &code.resource, &scopes, &settings, holders.people).await? else {
             return Ok(Err(OAuthError::InvalidGrant));
         };
         update!(code {
@@ -235,12 +235,12 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
             Some(grant) if grant.resource == resource && !grant.expires_at.is_past() => {
                 let issue = grant.issue(client, &scopes, &settings);
                 match services(holder, issue).await? {
-                    Some(issued) => {
+                    Ok(issued) => {
                         let mut started = Started { grant, issued };
                         started.hold_new_token().await?;
-                        Some(started)
+                        Ok(started)
                     }
-                    None => None,
+                    Err(refused) => Err(refused),
                 }
             }
             existing => {
@@ -250,8 +250,13 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
                 start(client, holder, resource, &scopes, &settings, services).await?
             }
         };
-        let Some(started) = started else {
-            return Ok(Err(OAuthError::InvalidScope));
+        let started = match started {
+            Ok(started) => started,
+            // The client proved who it is, but acts for a holder that may no longer use tokens: it may not use this
+            // grant (RFC 6749 §5.2). Not `invalid_client`, which would send its operator after a secret that is
+            // right, nor `invalid_scope`, which would have it ask for other scopes.
+            Err(Refused::Holder) => return Ok(Err(OAuthError::UnauthorizedClient)),
+            Err(Refused::Scopes) => return Ok(Err(OAuthError::InvalidScope)),
         };
 
         Ok(Ok(started.tokens(&settings, false).await?))
@@ -308,7 +313,7 @@ pub(crate) async fn refresh(client: &Client, asked: Refresh<'_>) -> Answer {
         };
 
         let issue = grant.issue(client, &scopes, &settings);
-        let Some(issued) = (holders.people)(grant.holder(), issue).await? else {
+        let Ok(issued) = (holders.people)(grant.holder(), issue).await? else {
             return Ok(Err(OAuthError::InvalidGrant));
         };
         update!(presented {
@@ -329,7 +334,7 @@ struct Started {
     issued: Issued,
 }
 
-/// A new grant for `holder` with its first access token; none when the holder may give none of `scopes`.
+/// A new grant for `holder` with its first access token, or why the holder gets none.
 async fn start(
     client: &Client,
     holder: Holder,
@@ -337,15 +342,16 @@ async fn start(
     scopes: &[Ability],
     settings: &Settings,
     issuer: Issuer,
-) -> laravel::Result<Option<Started>> {
+) -> laravel::Result<Result<Started, Refused>> {
     let issue = Issue {
         name: client.name.clone(),
         scopes: scopes.to_vec(),
         resource: resource.to_owned(),
         minutes: settings.access_token_minutes,
     };
-    let Some(first) = issuer(holder.clone(), issue).await? else {
-        return Ok(None);
+    let first = match issuer(holder.clone(), issue).await? {
+        Ok(first) => first,
+        Err(refused) => return Ok(Err(refused)),
     };
     let expires_at = laravel::now()
         .checked_add(i64::from(settings.grant_days).days())?
@@ -373,7 +379,7 @@ async fn start(
     .dispatch()
     .await?;
 
-    Ok(Some(Started { grant, issued: first }))
+    Ok(Ok(Started { grant, issued: first }))
 }
 
 impl Started {

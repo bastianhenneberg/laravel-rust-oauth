@@ -18,7 +18,8 @@ to an application's MCP server in the browser instead of with a copied token.
   issuer in every answer (RFC 9207) and resource indicators (RFC 8707).
 - Refresh tokens that rotate with every use; a reused refresh token or code ends its grant.
 - The client credentials grant for confidential clients acting for a holder of the application's own, authenticated
-  with `client_secret_basic` or `client_secret_post`.
+  with `client_secret_basic` or `client_secret_post`. A client whose holder may no longer use tokens, such as a
+  deactivated service account, is answered `unauthorized_client`.
 - Clients named by the URL of a metadata document they publish (Client ID Metadata Document), fetched over HTTPS from
   public addresses only, and public and confidential clients the application registers: `Client::public`,
   `Client::acting_for`, `acting_for_holder`, `is_acting_for`, `rotate_secret`, `remove`.

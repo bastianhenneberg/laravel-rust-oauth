@@ -1704,7 +1704,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-api-tokens"
-version = "0.2.3"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00e7ba6054ba5181dfe987bd66ad2f3d82578d38502d2e2916d4938bdef0b1f7"
 dependencies = [
  "crc",
  "form_urlencoded",

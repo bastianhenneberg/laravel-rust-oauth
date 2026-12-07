@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## 0.1.0 – Unreleased
+## 0.1.0 – 2026-12-07
 
 The first version: an OAuth 2.1 authorization server, as the Model Context Protocol asks for, so that agents sign in
 to an application's MCP server in the browser instead of with a copied token.

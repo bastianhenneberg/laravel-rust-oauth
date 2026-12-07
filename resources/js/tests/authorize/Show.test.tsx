@@ -34,7 +34,7 @@ describe.each(['de', 'en'])('consent page (%s)', (locale) => {
     function renderPage(shown: typeof consent = consent) {
         vi.mocked(usePage).mockReturnValue({
             url: '/oauth/authorize',
-            props: { locale, name: 'Connect Manager', errors: {}, translations: { areas: { notes: 'Notizen' } } },
+            props: { locale, name: 'Acme', errors: {}, translations: { areas: { notes: 'Notizen' } } },
             flash: {},
         } as unknown as ReturnType<typeof usePage>);
         render(<Show consent={shown} />, { wrapper: Ui });
@@ -46,9 +46,7 @@ describe.each(['de', 'en'])('consent page (%s)', (locale) => {
         renderPage();
 
         expect(screen.getByRole('heading', { name: t('authorize.title', { client: 'Claude Code' }) })).toBeTruthy();
-        expect(
-            screen.getByText(t('authorize.description', { client: 'Claude Code', app: 'Connect Manager' })),
-        ).toBeTruthy();
+        expect(screen.getByText(t('authorize.description', { client: 'Claude Code', app: 'Acme' }))).toBeTruthy();
         expect(screen.getByText(t('authorize.registered'))).toBeTruthy();
         expect(screen.getByText(t('authorize.goes_back', { host: 'localhost' }))).toBeTruthy();
         expect(screen.getByRole('alert').textContent).toBe(t('authorize.this_device'));

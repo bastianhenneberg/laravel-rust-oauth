@@ -2,6 +2,7 @@ mod common;
 
 use common::{REDIRECT_URI, User, VERIFIER, challenge, parameter, token};
 use laravel::http::client;
+use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_oauth::{Client, ClientKind};
@@ -226,6 +227,55 @@ async fn a_document_client_goes_back_only_to_its_own_redirect_uris(app: Applicat
         .await
         .assert_status(400)
         .assert_json(json!({ "error": "redirect_uri" }));
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_document_is_fetched_only_for_someone_who_may_consent(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("agent.example.com/*", document());
+    let mut locked = User::named("Locked").await?;
+    update!(locked { is_active: false }).await?;
+
+    ask(&app, &locked, CLIENT_ID)
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": "refused" }));
+    http.assert_nothing_sent();
+    assert_eq!(Client::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn pruning_deletes_document_clients_nobody_connected_after_a_day(app: Application) -> laravel::Result<()> {
+    const OTHER_ID: &str = "https://other.example.com/client.json";
+    let mut other = document();
+    other["client_id"] = json!(OTHER_ID);
+    let _http = client::fake()
+        .with("agent.example.com/*", document())
+        .with("other.example.com/*", other);
+    let ada = User::named("Ada").await?;
+    let registered = common::agent().await?;
+    ask(&app, &ada, CLIENT_ID).await.assert_ok();
+    ask(&app, &ada, OTHER_ID).await.assert_ok();
+    let connected = Client::query()
+        .filter(Client::client_id.eq(CLIENT_ID))
+        .first()
+        .await?
+        .expect("the document was stored");
+    let code = common::consent(&app, &ada, &connected, "notes", &["notes"]).await;
+    common::exchange(&app, &connected, &code).await.assert_ok();
+
+    app.travel(23.hours());
+    app.command("oauth:prune").await.assert_successful();
+    assert_eq!(Client::query().count().await?, 3);
+
+    app.travel(2.hours());
+    app.command("oauth:prune").await.assert_successful();
+    let mut kept: Vec<String> = Client::query().pluck(Client::client_id).await?;
+    kept.sort();
+    assert_eq!(kept, [CLIENT_ID.to_owned(), registered.client_id]);
 
     Ok(())
 }

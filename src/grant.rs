@@ -10,7 +10,7 @@ use laravel::time::Timestamp;
 use laravel_rust_api_tokens::{Ability, ApiToken};
 use serde::Serialize;
 
-use crate::Client;
+use crate::client::{Client, ClientKind};
 use crate::error::OAuthError;
 use crate::events::{AccessGranted, GrantRevoked, RevokedBecause};
 use crate::holders::{Holder, Holders, Issue, Issued, Issuer, Refused};
@@ -25,6 +25,9 @@ const CODE_PREFIX: &str = "oauth_ac_";
 const REFRESH_PREFIX: &str = "oauth_rt_";
 /// How long an authorization code may be exchanged (RFC 9700 §4.2.1 asks for a short time).
 const CODE_SECONDS: i64 = 60;
+/// How long a client that described itself by a document stays stored without a grant. Its row only keeps the
+/// document, fetched again on its next request anyway; a day lies well past a consent page left open and a code.
+const UNUSED_DOCUMENT_HOURS: i64 = 24;
 
 /// What a client may do for a holder: the scopes, the one resource its tokens open, and its access token.
 ///
@@ -518,8 +521,10 @@ async fn revoke_token(id: Option<i64>) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Deletes codes and refresh tokens that can't be used any more, and grants past their end, an hour after: what
-/// `oauth:prune` does. Returns how many rows went.
+/// Deletes what can't be used any more, as `oauth:prune` does; returns how many rows went.
+///
+/// That is codes and refresh tokens past their end and grants an hour after theirs, and clients that described
+/// themselves by a document, fetched more than a day ago, without a grant.
 ///
 /// # Errors
 ///
@@ -539,6 +544,14 @@ pub async fn prune() -> laravel::Result<u64> {
         grant.end_quietly().await?;
         grants += 1;
     }
+    let documents = Client::query()
+        .filter(
+            Client::kind.eq(ClientKind::Document)
+                & Client::fetched_at.lt(laravel::now().minus(UNUSED_DOCUMENT_HOURS.hours()).timestamp())
+                & Client::id.is_not_in(db::table("oauth_grants").select(["oauth_client_id"])),
+        )
+        .delete()
+        .await?;
 
-    Ok(codes + refresh_tokens + grants)
+    Ok(codes + refresh_tokens + grants + documents)
 }

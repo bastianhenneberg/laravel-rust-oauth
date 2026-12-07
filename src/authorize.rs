@@ -115,6 +115,12 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
     let Some(client_id) = query.get("client_id") else {
         return Ok(untrusted(&request, Untrusted::Malformed));
     };
+    let holders = laravel::resolve::<Holders>().await?;
+    // A client's document is fetched from its publisher and stored: only for someone who may consent, never for any
+    // request that reaches this page.
+    if document::is_document_url(client_id) && (holders.signed_in)(&request, &[]).await?.is_none() {
+        return Ok(untrusted(&request, Untrusted::Refused));
+    }
     let Some(client) = known_client(client_id).await? else {
         return Ok(untrusted(&request, Untrusted::UnknownClient));
     };
@@ -158,7 +164,6 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
             _ => return refuse(OAuthError::InvalidScope),
         },
     };
-    let holders = laravel::resolve::<Holders>().await?;
     let Some(person) = (holders.signed_in)(&request, &scopes).await? else {
         return refuse(OAuthError::AccessDenied);
     };

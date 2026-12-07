@@ -6,7 +6,7 @@ An OAuth 2.1 authorization server for [Laravel for Rust](https://laravel.com/rus
 
 This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/README.de.md).
 
-**Early release.** This package is young, and its API may still change before 1.0. Versions follow semver: a change that breaks your code comes with a new minor version (0.x) and a note in CHANGELOG.md.
+**Early release.** This package is young, and its API may still change before 1.0. Versions follow semver: a change that breaks your code comes with a new minor version (0.x) and a note in CHANGELOG.md. It is already in use in a real application. Report vulnerabilities privately as described in [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/SECURITY.md).
 
 ```rust,ignore
 providers.add(

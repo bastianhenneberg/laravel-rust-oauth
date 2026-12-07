@@ -3,7 +3,10 @@
 //! browser, and nobody copies a token.
 //!
 //! Early release: the API may still change before 1.0. Versions follow semver, so a change that breaks your code
-//! comes with a new minor version (0.x) and a note in CHANGELOG.md.
+//! comes with a new minor version (0.x) and a note in CHANGELOG.md. It is already in use in a real application.
+//! Report vulnerabilities privately as described in [SECURITY.md].
+//!
+//! [SECURITY.md]: https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/SECURITY.md
 //!
 //! The tokens it issues are API tokens of `laravel-rust-api-tokens`, bound to one resource and working for an hour:
 //! whatever checks API tokens checks them too. On top come the clients, the consent page, the codes with PKCE, the

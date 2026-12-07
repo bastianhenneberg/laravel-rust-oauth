@@ -1,0 +1,260 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+    # rust-version.yml starts it on the branch it proposes.
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+    CARGO_TERM_COLOR: always
+    CARGO_INCREMENTAL: 0
+
+# Actions are pinned to commit SHAs; Dependabot (.github/dependabot.yml) proposes updates.
+#
+# The Rust and Core alone jobs check with the Rust in .github/rust-version, held still so a new clippy
+# can't turn main red overnight. rust-version.yml proposes the newest stable each week, the Rust (stable)
+# job shows beforehand what it would find, and scripts/rust-like-ci.sh runs these jobs' steps locally with
+# the same version. The MSRV job checks rust-version from Cargo.toml.
+jobs:
+    rust:
+        name: Rust
+        runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Rust version
+              run: echo "RUST_VERSION=$(cat .github/rust-version)" >> "$GITHUB_ENV"
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: ${{ env.RUST_VERSION }}
+                  components: rustfmt, clippy
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Check formatting
+              run: cargo fmt --all --check
+            - name: Lint
+              run: cargo clippy --all-targets --all-features --locked -- -D warnings
+            - name: Test
+              run: cargo test --all-features --locked
+            # Without a driver the framework's database crate doesn't build; an application picks one, docs.rs and
+            # the packaged crate get Postgres.
+            - name: Docs
+              run: cargo doc --no-deps --all-features --features laravel-rust/database-postgres --locked
+              env:
+                  RUSTDOCFLAGS: -D warnings
+            # Builds the packaged crate on its own, as crates.io will.
+            - name: Package
+              run: cargo package --locked --features laravel-rust/database-postgres
+
+    # The SQL is meant for every database the framework supports: the tests run on MySQL, MariaDB and SQLite as well,
+    # PostgreSQL being the Rust job's.
+    databases:
+        name: Tests on ${{ matrix.database }}
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - database: MySQL 8.4
+                      image: mysql:8.4
+                      url: mysql://root:root@127.0.0.1:3306/laravel
+                      ping: mysqladmin ping -h 127.0.0.1 -proot
+                    - database: MariaDB 11.8
+                      image: mariadb:11.8
+                      url: mariadb://root:root@127.0.0.1:3306/laravel
+                      ping: healthcheck.sh --connect --innodb_initialized
+                    - database: SQLite
+                      # An empty image starts no service.
+                      image: ''
+                      url: sqlite:///tmp/oauth.sqlite?mode=rwc
+                      # laravel-rust 0.2.0 hands a SQLite copy to the next test while the last one's connection to
+                      # it may still hold a lock: in parallel, a test now and then fails to boot.
+                      test_args: --test-threads=1
+        services:
+            mysql:
+                image: ${{ matrix.image }}
+                env:
+                    MYSQL_ROOT_PASSWORD: root
+                    MYSQL_DATABASE: laravel
+                ports: ['3306:3306']
+                options: --health-cmd "${{ matrix.ping }}" --health-interval 5s --health-timeout 5s --health-retries 20
+        env:
+            DATABASE_URL: ${{ matrix.url }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Rust version
+              run: echo "RUST_VERSION=$(cat .github/rust-version)" >> "$GITHUB_ENV"
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: ${{ env.RUST_VERSION }}
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Test
+              run: cargo test --all-features --locked -- ${{ matrix.test_args }}
+
+    # The crate without its `ui` feature: the core alone, as an application without Inertia gets it.
+    core:
+        name: Core alone
+        runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Rust version
+              run: echo "RUST_VERSION=$(cat .github/rust-version)" >> "$GITHUB_ENV"
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: ${{ env.RUST_VERSION }}
+                  components: clippy
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Lint
+              run: cargo clippy --all-targets --no-default-features --locked -- -D warnings
+            - name: Test
+              run: cargo test --no-default-features --locked
+
+    # The lockfile holds the newest laravel-rust; Cargo.toml promises the crate works with the oldest it allows,
+    # too. The minimum is read from Cargo.toml, so raising it there moves this job along. laravel-rust-cache, the
+    # framework's internal crate the guard uses, must have the same requirement: laravel-rust pins it exactly, so
+    # both move together and a change to it shows up here.
+    framework-minimum:
+        name: laravel-rust minimum
+        runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Rust version
+              run: echo "RUST_VERSION=$(cat .github/rust-version)" >> "$GITHUB_ENV"
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: ${{ env.RUST_VERSION }}
+                  components: clippy
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Use the oldest laravel-rust Cargo.toml allows
+              run: |
+                  minimum=$(cargo metadata --format-version 1 --no-deps --locked |
+                      jq -r '[.packages[0].dependencies[] | select(.name == "laravel-rust" or .name == "laravel-rust-cache") | .req] | unique
+                          | if length == 1 then .[0] else error("requirements differ: \(.)") end')
+                  echo "laravel-rust $minimum"
+                  cargo update -p laravel-rust --precise "${minimum#^}"
+            - name: Lint
+              run: cargo clippy --all-targets --all-features -- -D warnings
+            - name: Test
+              run: cargo test --all-features
+
+    # The newest stable, which .github/rust-version will be raised to: a new clippy lint or a changed test shows up
+    # here as a warning before it matters, without turning main red.
+    rust-stable:
+        name: Rust (stable)
+        runs-on: ubuntu-latest
+        # The tests run against Postgres, each on a copy of its own.
+        services:
+            postgres:
+                image: postgres:18-alpine
+                env:
+                    POSTGRES_PASSWORD: postgres
+                    POSTGRES_DB: laravel
+                ports: ['5432:5432']
+                options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres:postgres@localhost:5432/laravel
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: stable
+                  components: clippy
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Lint
+              id: lint
+              continue-on-error: true
+              run: cargo clippy --all-targets --all-features --locked -- -D warnings
+            - name: Test
+              id: test
+              continue-on-error: true
+              run: cargo test --all-features --locked
+            - name: Warn
+              if: steps.lint.outcome == 'failure' || steps.test.outcome == 'failure'
+              env:
+                  LINT: ${{ steps.lint.outcome }}
+                  TEST: ${{ steps.test.outcome }}
+              run: |
+                  echo "::warning title=Rust (stable)::$(rustc --version): lint $LINT, test $TEST. Raising .github/rust-version needs a fix first."
+
+    msrv:
+        name: MSRV (1.99)
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: '1.99'
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+            - name: Check
+              run: cargo check --all-targets --all-features --locked
+
+    dependencies:
+        name: Dependencies
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+              with:
+                  # The image brings Rust 1.85, too old for edition 2024 crates.
+                  rust-version: '1.99'
+
+    # The pages that come with the `ui` feature, against plain stand-ins for an application's shadcn/ui components.
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+                  cache: npm
+            - name: Install dependencies
+              run: npm ci
+            - name: Audit
+              run: npm audit
+            - name: Typecheck
+              run: npm run types:check
+            - name: Lint and format
+              run: npm run check
+            - name: Test
+              run: npm test

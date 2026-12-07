@@ -1,0 +1,78 @@
+mod common;
+
+use laravel::feature;
+use laravel::testing::prelude::*;
+use serde_json::json;
+
+#[laravel::test(app = common::create)]
+async fn the_server_describes_itself_as_rfc_8414_and_mcp_ask(app: Application) -> laravel::Result<()> {
+    app.get("/.well-known/oauth-authorization-server")
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "public, max-age=3600")
+        .assert_json(json!({
+            "issuer": "http://localhost",
+            "authorization_endpoint": "http://localhost/oauth/authorize",
+            "token_endpoint": "http://localhost/oauth/token",
+            "revocation_endpoint": "http://localhost/oauth/revoke",
+            "response_types_supported": ["code"],
+            "response_modes_supported": ["query"],
+            "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
+            "code_challenge_methods_supported": ["S256"],
+            "token_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
+            "revocation_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
+            "scopes_supported": ["notes", "admin", "mcp:write"],
+            "client_id_metadata_document_supported": true,
+            "authorization_response_iss_parameter_supported": true,
+        }));
+
+    Ok(())
+}
+
+fn without_service_accounts() -> Application {
+    let provider = laravel_rust_oauth::OAuthServiceProvider::new::<common::User>(|| common::RESOURCE.to_owned())
+        .scopes([common::NOTES]);
+
+    common::configure(provider).create()
+}
+
+#[laravel::test(app = without_service_accounts)]
+async fn without_service_accounts_there_is_no_client_credentials_grant(app: Application) -> laravel::Result<()> {
+    let metadata = app.get("/.well-known/oauth-authorization-server").await.json();
+    assert_eq!(
+        metadata["grant_types_supported"],
+        json!(["authorization_code", "refresh_token"])
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn switched_off_the_server_answers_nothing_but_the_connections_stay(app: Application) -> laravel::Result<()> {
+    let ada = common::User::named("Ada").await?;
+    let client = common::agent().await?;
+    feature::deactivate(laravel_rust_oauth::authorization_server).await?;
+
+    app.get("/.well-known/oauth-authorization-server")
+        .await
+        .assert_not_found();
+    app.post("/oauth/token")
+        .form([("grant_type", "client_credentials")])
+        .await
+        .assert_not_found();
+    app.post("/oauth/revoke")
+        .form([("token", "x")])
+        .await
+        .assert_not_found();
+    app.get(format!("/oauth/authorize?{}", common::authorization(&client, "notes")))
+        .acting_as(&ada)
+        .await
+        .assert_not_found();
+    app.get("/oauth/connections")
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await
+        .assert_ok();
+
+    Ok(())
+}

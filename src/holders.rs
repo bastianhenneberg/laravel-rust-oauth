@@ -1,0 +1,133 @@
+//! Whom tokens are issued for, without the application's holder types in every signature: the provider keeps
+//! functions that know them.
+
+use std::pin::Pin;
+
+use laravel::auth::Authenticatable;
+use laravel::prelude::*;
+use laravel_rust_api_tokens::{Ability, HasApiTokens, NewAccessToken, stored_holder_id};
+
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
+
+/// A holder as a grant or a client stores it: its kind and key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Holder {
+    pub(crate) kind: String,
+    pub(crate) id: i64,
+}
+
+/// The person signed in to the browser, who consents, with the scopes they may give.
+#[derive(Debug, Clone)]
+pub(crate) struct Person {
+    pub(crate) holder: Holder,
+    pub(crate) grantable: Vec<Ability>,
+}
+
+/// An access token to issue: for which client, what, for which resource and how long.
+#[derive(Debug, Clone)]
+pub(crate) struct Issue {
+    pub(crate) name: String,
+    pub(crate) scopes: Vec<Ability>,
+    pub(crate) resource: String,
+    pub(crate) minutes: u32,
+}
+
+/// An access token issued, with the scopes it got: those asked for that its holder may still give.
+#[derive(Debug)]
+pub(crate) struct Issued {
+    pub(crate) token: NewAccessToken,
+    pub(crate) scopes: Vec<Ability>,
+}
+
+/// Finds the holder stored as kind and key and issues a token for them; none when they are gone, may not use tokens,
+/// or may give none of the scopes any more.
+pub(crate) type Issuer = fn(Holder, Issue) -> Boxed<'static, Option<Issued>>;
+
+/// The functions that know the application's holder types.
+#[derive(Clone, Copy)]
+pub(crate) struct Holders {
+    /// The person signed in to the request, who may consent.
+    pub(crate) signed_in: for<'a> fn(&'a Request, &'a [Ability]) -> Boxed<'a, Option<Person>>,
+    /// Issues for people, who consented in the browser.
+    pub(crate) people: Issuer,
+    /// Issues for the holders of clients acting on their own, when the application has any.
+    pub(crate) services: Option<Issuer>,
+}
+
+impl std::fmt::Debug for Holders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Holders")
+            .field("services", &self.services.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Holders {
+    pub(crate) fn of<U: HasApiTokens + Authenticatable>() -> Self {
+        Self {
+            signed_in: |request, scopes| Box::pin(signed_in::<U>(request, scopes)),
+            people: |holder, issue| Box::pin(issue_for::<U>(holder, issue)),
+            services: None,
+        }
+    }
+
+    pub(crate) fn with_services<S: HasApiTokens>(self) -> Self {
+        Self {
+            services: Some(|holder, issue| Box::pin(issue_for::<S>(holder, issue))),
+            ..self
+        }
+    }
+}
+
+/// The signed-in user of the request, with those of `scopes` they may give.
+async fn signed_in<U: HasApiTokens + Authenticatable>(
+    request: &Request,
+    scopes: &[Ability],
+) -> laravel::Result<Option<Person>> {
+    let Some(user) = request.user::<U>().await? else {
+        return Ok(None);
+    };
+    if !user.may_use_tokens().await? {
+        return Ok(None);
+    }
+
+    Ok(Some(Person {
+        holder: Holder {
+            kind: user.holder_kind().to_owned(),
+            id: stored_holder_id(&user)?,
+        },
+        grantable: grantable(&user, scopes).await?,
+    }))
+}
+
+/// Those of `scopes` `holder` may give, however much more its answer names.
+async fn grantable<H: HasApiTokens>(holder: &H, scopes: &[Ability]) -> laravel::Result<Vec<Ability>> {
+    let given = holder.grantable(scopes.to_vec()).await?;
+
+    Ok(scopes.iter().copied().filter(|scope| given.contains(scope)).collect())
+}
+
+async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Option<Issued>> {
+    let Ok(key) = H::Key::try_from(holder.id) else {
+        return Ok(None);
+    };
+    let Some(found) = H::find_token_holder(&holder.kind, key).await? else {
+        return Ok(None);
+    };
+    if found.holder_kind() != holder.kind || stored_holder_id(&found)? != holder.id || !found.may_use_tokens().await? {
+        return Ok(None);
+    }
+    let scopes = grantable(&found, &issue.scopes).await?;
+    if scopes.is_empty() {
+        return Ok(None);
+    }
+
+    let token = found
+        .create_token(issue.name)
+        .abilities(scopes.iter().copied())
+        .for_resource(issue.resource)
+        .expires_in_minutes(issue.minutes)
+        .await?;
+
+    Ok(Some(Issued { token, scopes }))
+}

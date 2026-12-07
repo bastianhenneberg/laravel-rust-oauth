@@ -1,0 +1,133 @@
+[package]
+name = "laravel-rust-oauth"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."
+license = "MIT"
+repository = "https://github.com/bastianhenneberg/laravel-rust-oauth"
+readme = "README.md"
+keywords = ["laravel", "oauth", "mcp", "authorization", "pkce"]
+categories = ["authentication", "web-programming"]
+include = [
+    "/src/**",
+    "/database/**",
+    "/resources/js/pages/vendor/**",
+    "/resources/js/vendor/**",
+    "/build.rs",
+    "/Cargo.toml",
+    "/README.md",
+    "/LICENSE",
+    "/CHANGELOG.md",
+]
+
+# Without a database driver the framework's database crate doesn't build: an application picks one, docs.rs gets
+# Postgres.
+[package.metadata.docs.rs]
+all-features = true
+features = ["laravel-rust/database-postgres"]
+
+# laravel::db::migrations! loads the migrations, no `mod` line does.
+[package.metadata.cargo-shear]
+ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
+
+[features]
+# The consent page and the page of one's connected agents, rendered with Inertia, and `laravel oauth:ui`. Without it
+# the same routes answer JSON.
+ui = ["laravel-rust/inertia"]
+
+[dependencies]
+laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
+# The tokens a client gets are API tokens of this package, bound to the resource it asked for: the MCP endpoint and
+# every other route that takes them check them as they check every token.
+laravel-rust-api-tokens = "0.2.3"
+# The framework logs through tracing (MIT) and brings it along: why a client's metadata document was refused.
+tracing = "0.1"
+# Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# RustCrypto's sha2 (MIT/Apache-2.0) and dalek's subtle (BSD-3-Clause), as for the API tokens: codes, refresh tokens
+# and client secrets are stored as SHA-256 and compared in constant time; PKCE's S256 is SHA-256 too (RFC 7636).
+sha2 = "0.11"
+subtle = "2.6"
+# Come with the framework already: hex writes the stored SHA-256, base64 (MIT/Apache-2.0) the BASE64URL of PKCE's
+# challenge (RFC 7636 §4.2), servo's form_urlencoded (MIT/Apache-2.0) reads the token endpoint's form and writes the
+# query of a redirect back to the client.
+hex = "0.4"
+base64 = "0.22"
+form_urlencoded = "1.2"
+# Come with the framework already (MIT): tokio resolves a client's host so that its metadata document is fetched
+# from public addresses alone, futures-core reads that document in pieces, so a large one is cut off early.
+tokio = { version = "1", default-features = false, features = ["net"] }
+futures-core = "0.3"
+
+[dev-dependencies]
+# Already a dependency; the tests add its runtime to fetch through the guarded transport.
+tokio = { version = "1", features = ["macros", "rt"] }
+# Already in the graph through reqwest, which the framework builds without a crypto provider and installs ring's in
+# the running application only.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+laravel-rust = { version = "0.2.0", default-features = false, features = [
+    "database",
+    "database-postgres",
+    "database-mysql",
+    "database-sqlite",
+] }
+
+[lints.rust]
+unsafe_code = "forbid"
+rust_2018_idioms = { level = "warn", priority = -1 }
+ambiguous_negative_literals = "warn"
+missing_debug_implementations = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+cargo = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+correctness = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+suspicious = { level = "warn", priority = -1 }
+
+# Restriction lints from the guidelines.
+allow_attributes_without_reason = "warn"
+as_pointer_underscore = "warn"
+assertions_on_result_states = "warn"
+clone_on_ref_ptr = "warn"
+deref_by_slicing = "warn"
+disallowed_script_idents = "warn"
+empty_drop = "warn"
+empty_enum_variants_with_brackets = "warn"
+empty_structs_with_brackets = "warn"
+fn_to_numeric_cast_any = "warn"
+if_then_some_else_none = "warn"
+map_err_ignore = "warn"
+redundant_type_annotations = "warn"
+renamed_function_params = "warn"
+semicolon_outside_block = "warn"
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_comment = "warn"
+unnecessary_safety_doc = "warn"
+unneeded_field_pattern = "warn"
+unused_result_ok = "warn"
+too_long_first_doc_paragraph = "warn"
+
+# Our own: overrides go through `#[expect(.., reason = ..)]`, and library code never panics.
+allow_attributes = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "warn"
+print_stderr = "warn"
+
+# Laravel for Rust pulls several versions of some crates (e.g. through sqlx and axum); we can't unify them.
+multiple_crate_versions = "allow"
+# The guidelines allow it because structured `tracing` fields look like format arguments.
+literal_string_with_formatting_args = "allow"

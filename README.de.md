@@ -1,0 +1,170 @@
+# Laravel Rust OAuth
+
+Ein Agent wie Claude Code verbindet sich mit dem MCP-Server deiner Anwendung, die Person meldet sich an und stimmt im Browser zu, und niemand kopiert ein Token.
+
+Ein OAuth-2.1-Autorisierungsserver für Anwendungen mit [Laravel for Rust](https://laravel.com/rust/docs), wie ihn die [Autorisierung des Model Context Protocol](https://modelcontextprotocol.io/specification/draft/basic/authorization) verlangt, im Geist von [Laravel Passport](https://laravel.com/docs/passport).
+
+Ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und empfiehlt es nicht. English: [README.md](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/README.md).
+
+```rust,ignore
+providers.add(
+    OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
+        .scopes(laravel_rust_mcp_access::abilities::<Area>())
+        .service_accounts::<ServiceAccount>(),
+);
+
+routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
+routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+```
+
+- **Die Tokens sind API-Tokens.** Ein Zugriffstoken ist ein Token von [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens), gebunden an die eine Ressource, für die es erbeten wurde, und eine Stunde gültig: Was API-Tokens prüft, prüft auch dieses, mit denselben Fähigkeiten, Ratenlimits und demselben Widerruf. Agenten zählen nicht zu den persönlichen Tokens; sie haben eine eigene Grenze, 20, wenn du keine andere wählst.
+- **Keine offene Registrierung.** Agenten nennen sich über die HTTPS-Adresse eines Beschreibungsdokuments, das sie selbst veröffentlichen ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), wie MCP es bevorzugt), oder du trägst sie ein. Niemand legt Clients auf Zuruf an.
+- **PKCE, genaue Adressen, der Aussteller.** Nur S256; Weiterleitungsadressen werden genau verglichen, eine Loopback-Adresse auf jedem Port (RFC 8252); jede Antwort trägt `iss` (RFC 9207). Eine Anfrage, deren Agent oder Adresse nicht vertrauenswürdig ist, wird auf der Seite beantwortet und nirgendwohin geschickt.
+- **Codes und Refresh-Tokens gelten einmal.** Ein Code lebt eine Minute. Ein Refresh-Token wird bei jeder Nutzung ersetzt, lebt 30 Tage unbenutzt, und eine Freigabe endet nach 90 Tagen. Kommt ein Code oder Refresh-Token wieder, endet alles, was er gab (RFC 9700).
+- **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und jede Erneuerung fragt neu.
+- **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`).
+- **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso.
+- **Geschütztes Abrufen.** Ein Beschreibungsdokument wird per HTTPS nur von öffentlichen Adressen geholt, ohne Weiterleitung und Proxy, höchstens 5 KiB in 5 Sekunden, und eine Stunde behalten.
+
+## Voraussetzungen
+
+- Rust 1.99 oder neuer
+- `laravel-rust` 0.2 mit einem Datenbanktreiber und der Tabelle `features` (`laravel::feature::table!()`), getestet mit PostgreSQL
+- `laravel-rust-api-tokens` 0.3, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
+
+| Feature | Standard | Was es tut |
+| --- | --- | --- |
+| `ui` | nein | Die Zustimmungsseite, ihre Fehlerseite und die Seite der verbundenen Agenten, mit Inertia, und `laravel oauth:ui`. Ohne antworten dieselben Routen mit JSON. |
+
+## 1. Installieren
+
+```sh
+cargo add laravel-rust-oauth --features ui
+laravel oauth:ui
+```
+
+Die Seiten bauen auf deinen [shadcn/ui](https://ui.shadcn.com)-Komponenten `alert`, `badge`, `button`, `checkbox`, `dialog` und `field` auf. Fehlt eine, schreibt der Befehl nichts und nennt die fehlenden.
+
+## 2. Provider eintragen
+
+Nach dem Provider der API-Tokens, mit der Ressource, für die die Tokens gelten, und den Scopes, die ein Agent erbitten darf. Mit [laravel-rust-mcp-access](https://github.com/bastianhenneberg/laravel-rust-mcp-access) ist die Ressource dessen Endpunkt, die Scopes sind dessen Bereiche und `mcp:write`:
+
+```rust,ignore
+providers.add(
+    OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
+        .scopes(laravel_rust_mcp_access::abilities::<Area>())
+        .service_accounts::<ServiceAccount>(), // nur mit vertraulichen Clients
+);
+```
+
+| Methode | Standard |
+| --- | --- |
+| `access_token_minutes(m)` | 60, höchstens ein Tag |
+| `refresh_token_idle_days(d)` | 30, höchstens so lang wie eine Freigabe |
+| `grant_days(d)` | 90: dann stimmt die Person erneut zu |
+| `max_grants_per_holder(n)` | 20 Agenten, die eine Person gleichzeitig verbinden darf |
+
+## 3. Migrieren
+
+```sh
+laravel migrate
+```
+
+Vier Tabellen: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` und `oauth_refresh_tokens`. Lass `laravel oauth:prune` täglich im Zeitplan laufen.
+
+## 4. Routen einhängen
+
+Die Seiten brauchen eine angemeldete Person, wer nicht angemeldet ist, meldet sich erst an und kommt zurück; die Endpunkte für Agenten brauchen weder Session noch CSRF-Token und liegen an der Wurzel:
+
+```rust,ignore
+routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
+routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+```
+
+| Route | Was sie ist |
+| --- | --- |
+| `GET /.well-known/oauth-authorization-server` | Die Beschreibung des Servers (RFC 8414) |
+| `GET, POST, DELETE /oauth/authorize` | Die Zustimmungsseite, Erlauben und Ablehnen |
+| `POST /oauth/token` | Tokens für einen Code, ein Refresh-Token oder Client-Zugangsdaten |
+| `POST /oauth/revoke` | Ein Agent beendet seine Freigabe (RFC 7009) |
+| `GET /oauth/connections`, `DELETE /oauth/connections/{grant}` | Die Seite der verbundenen Agenten |
+
+Der MCP-Endpunkt nennt diesen Server in seiner Beschreibung (RFC 9728) und in `WWW-Authenticate`, so findet ein Agent ihn selbst: mit laravel-rust-mcp-access über `McpAccessServiceProvider::authorized_by(issuer)`.
+
+## 5. Was nur deine Anwendung weiß
+
+Wer welchen Scope geben darf, beantwortet `HasApiTokens::may_grant` deiner Inhaber, wie bei jedem API-Token. Welche Agenten sich verbinden dürfen, entscheidest du: Wer ein Beschreibungsdokument veröffentlicht, darf immer; andere trägst du ein:
+
+```rust,ignore
+let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
+let service = Client::acting_for(&account, "Nächtlicher Import")?.await?; // service.secret, einmal gezeigt
+```
+
+oder mit `laravel oauth:client`, `oauth:clients`, `oauth:rotate-secret` und `oauth:delete-client`.
+
+Mit laravel-rust-mcp-access sorgen zwei Dinge dafür, dass die Zustimmungsseite anbietet, was das Token-Formular anbietet:
+
+- Beantworte `may_grant` für die Fähigkeit eines Bereichs mit `McpHolder::may_reach`: mcp-access fragt beides, dieses Paket nur `may_grant`.
+- Gib die Übersetzung von `mcp-access.tokens.write` an deine Seiten weiter, die Beschriftung des Scopes `mcp:write`.
+
+## 6. Einschalten
+
+Der Server antwortet, solange das Feature-Flag `oauth` an ist, und das ist es von Haus aus. Aus, antworten alle Routen für Agenten und die Zustimmungsseite mit 404; die Seite der verbundenen Agenten bleibt, damit Personen weiter trennen können.
+
+```rust,ignore
+laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
+```
+
+`laravel_rust_oauth::menu()` nennt die Seite der verbundenen Agenten für dein Menü.
+
+## Die Seiten
+
+`laravel oauth:ui` schreibt sie nach `resources/js/pages/vendor/oauth` und `resources/js/vendor/oauth`. Zeige sie innerhalb von `<OAuthUi DataTable={…} Logo={…}>` und rahme `vendor/oauth/authorize/Show` und `vendor/oauth/authorize/Error` wie deine Anmeldeseiten, ohne die Navigation der App. Ein Test hält sie aktuell:
+
+```rust,ignore
+#[test]
+fn the_pages_of_the_packages_are_current() {
+    laravel_rust_oauth::assert_ui_current("resources/js");
+}
+```
+
+## Ereignisse
+
+`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token.
+
+## Übersetzungen
+
+Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; überschreibe jeden unter demselben Schlüssel in deinen geteilten Übersetzungen. Die Fehler beim Eintragen und Zustimmen sind englische Sätze, in `MESSAGES` mit einem Namen mit dem Präfix `oauth_` gelistet:
+
+| Name | Deutsch |
+| --- | --- |
+| `oauth_client_name_invalid` | Wähle einen Namen mit höchstens 100 sichtbaren Zeichen. |
+| `oauth_redirect_uris_required` | Ein öffentlicher Client braucht mindestens eine Weiterleitungsadresse. |
+| `oauth_redirect_uri_invalid` | Weiterleitungsadressen müssen HTTPS-Adressen sein oder HTTP-Adressen auf localhost, ohne Fragment. |
+| `oauth_scopes_required` | Wähle mindestens ein Recht. |
+| `oauth_too_many_grants` | Du hast so viele Agenten verbunden wie erlaubt. Trenne zuerst einen. |
+
+Die Fehler des Token-Endpunkts sind die Codes von OAuth, für Programme.
+
+## Grenzen
+
+- **Eine Ressource.** Tokens gelten für eine Ressource, etwa den MCP-Endpunkt.
+- **Keine offene Registrierung.** Dynamische Client-Registrierung (RFC 7591) gibt es nicht: MCP bevorzugt Beschreibungsdokumente, und sonst könnte jeder einen Client anlegen.
+- **`client_secret_basic` und `client_secret_post`.** `private_key_jwt` kommt später.
+- **Undurchsichtige Tokens.** Kein JWT: Die Ressource fragt die Datenbank, so endet ein Token im Moment des Widerrufs.
+- **Kein Step-up.** Braucht ein Agent einen Scope, den er nicht bekam, fragt er die Person erneut; `insufficient_scope` wird noch nicht beantwortet.
+- **Die Grenze der Agenten gilt je Anfrage, nicht unter einer Sperre.** Codes einer Person, die im selben Augenblick eingelöst werden, können jeder durch die Zählung kommen; so kann eine Person ein oder zwei Agenten darüber liegen.
+- **Anfragen warten in der Session.** Höchstens zehn warten zugleich, jede eine halbe Stunde. Weil die Session nach jeder Anfrage ganz zurückgeschrieben wird, können zwei Tabs, die die Zustimmungsseite im selben Augenblick öffnen, eine ihrer Anfragen verlieren; die Person startet die Anmeldung neu.
+
+## Entwickeln
+
+```sh
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked             # gegen PostgreSQL unter DATABASE_URL
+cargo deny check
+npm ci && npm run types:check && npm run check && npm test
+```
+
+## Lizenz
+
+MIT. Siehe `LICENSE`.

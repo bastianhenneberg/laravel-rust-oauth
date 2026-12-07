@@ -1,0 +1,231 @@
+mod common;
+
+use common::{REDIRECT_URI, User, VERIFIER, challenge, parameter, token};
+use laravel::http::client;
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel_rust_oauth::{Client, ClientKind};
+use serde_json::{Value, json};
+
+const CLIENT_ID: &str = "https://agent.example.com/oauth/client.json";
+
+fn document() -> Value {
+    json!({
+        "client_id": CLIENT_ID,
+        "client_name": "Example Agent",
+        "redirect_uris": ["http://localhost/callback"],
+        "token_endpoint_auth_method": "none",
+    })
+}
+
+fn request(client_id: &str) -> String {
+    form_urlencoded::Serializer::new(String::new())
+        .append_pair("response_type", "code")
+        .append_pair("client_id", client_id)
+        .append_pair("redirect_uri", REDIRECT_URI)
+        .append_pair("code_challenge", &challenge(VERIFIER))
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("scope", "notes")
+        .append_pair("state", "xyz")
+        .finish()
+}
+
+async fn ask(app: &Application, user: &User, client_id: &str) -> TestResponse {
+    app.get(format!("/oauth/authorize?{}", request(client_id)))
+        .acting_as(user)
+        .header("accept", "application/json")
+        .await
+}
+
+#[laravel::test(app = common::create)]
+async fn an_agent_named_by_its_metadata_document_signs_in_without_registering(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("agent.example.com/*", document());
+    let ada = User::named("Ada").await?;
+
+    let page = ask(&app, &ada, CLIENT_ID).await;
+    page.assert_ok();
+    let shown = page.json();
+    assert_eq!(
+        shown["client"],
+        json!({ "name": "Example Agent", "host": "agent.example.com", "kind": "document" })
+    );
+    http.assert_sent(|sent| sent.url() == CLIENT_ID);
+    let stored = Client::query().filter(Client::client_id.eq(CLIENT_ID)).first().await?;
+    assert_eq!(
+        stored.map(|client| (client.kind, client.name)),
+        Some((ClientKind::Document, "Example Agent".to_owned()))
+    );
+
+    let answer = app
+        .post("/oauth/authorize")
+        .acting_as(&ada)
+        .with_cookies_from(&page)
+        .json(json!({ "authorization": shown["authorization"], "scopes": ["notes"] }))
+        .await;
+    let location = answer.json()["redirect_to"].as_str().unwrap_or_default().to_owned();
+    let code = parameter(&location, "code").unwrap_or_default();
+    let tokens = token(
+        &app,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", VERIFIER),
+            ("client_id", CLIENT_ID),
+        ],
+    )
+    .await;
+    tokens.assert_ok();
+    app.get("/mcp")
+        .token(tokens.json()["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_wrong_request_of_an_agent_that_describes_itself_keeps_the_browser_here(
+    app: Application,
+) -> laravel::Result<()> {
+    let _http = client::fake().with("agent.example.com/*", document());
+    let ada = User::named("Ada").await?;
+    let request = request(CLIENT_ID);
+
+    for query in [
+        request.replace("response_type=code", "response_type=token"),
+        request.replace("code_challenge_method=S256", "code_challenge_method=plain"),
+        request.replace("scope=notes", "scope=posts%3Adelete"),
+        format!("{request}&resource=https%3A%2F%2Fother.example.com"),
+    ] {
+        let answer = app
+            .get(format!("/oauth/authorize?{query}"))
+            .acting_as(&ada)
+            .header("accept", "application/json")
+            .await;
+        answer.assert_status(400).assert_json(json!({ "error": "refused" }));
+        assert_eq!(answer.header("location"), None, "{query}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_document_is_fetched_again_after_an_hour(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with(
+        "agent.example.com/*",
+        client::sequence().push(document()).push(json!({
+            "client_id": CLIENT_ID,
+            "client_name": "Renamed Agent",
+            "redirect_uris": ["http://localhost/callback"],
+        })),
+    );
+    let ada = User::named("Ada").await?;
+
+    ask(&app, &ada, CLIENT_ID).await.assert_ok();
+    ask(&app, &ada, CLIENT_ID).await.assert_ok();
+    http.assert_sent_count(1);
+    app.travel(61.minutes());
+    assert_eq!(
+        ask(&app, &ada, CLIENT_ID).await.json()["client"]["name"],
+        "Renamed Agent"
+    );
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_document_that_doesnt_describe_a_safe_public_client_at_its_url_is_refused(
+    app: Application,
+) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let mut other_id = document();
+    other_id["client_id"] = json!("https://other.example.com/client.json");
+    let mut with_secret = document();
+    with_secret["token_endpoint_auth_method"] = json!("client_secret_basic");
+    let mut unsafe_redirect = document();
+    unsafe_redirect["redirect_uris"] = json!(["http://evil.example.com/callback"]);
+    let large = client::response()
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"client_id":"{CLIENT_ID}","redirect_uris":["http://localhost/callback"],"x":"{}"}}"#,
+            "a".repeat(6000)
+        ));
+    let html = client::response()
+        .header("content-type", "text/html")
+        .body(document().to_string());
+
+    for refused in [
+        client::response().json(other_id),
+        client::response().json(with_secret),
+        client::response().json(unsafe_redirect),
+        large,
+        html,
+        client::response().status(404),
+    ] {
+        let _http = client::fake().with("agent.example.com/*", refused);
+        ask(&app, &ada, CLIENT_ID)
+            .await
+            .assert_status(400)
+            .assert_json(json!({ "error": "unknown_client" }));
+    }
+    let _http = client::fake().with("agent.example.com/*", client::failed_connection());
+    ask(&app, &ada, CLIENT_ID).await.assert_status(400);
+    assert_eq!(Client::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_client_id_url_that_isnt_https_with_a_host_name_is_never_fetched(app: Application) -> laravel::Result<()> {
+    let http = client::fake().with("*", document());
+    let ada = User::named("Ada").await?;
+
+    for client_id in [
+        "http://agent.example.com/oauth/client.json",
+        "https://127.0.0.1/oauth/client.json",
+        "https://169.254.169.254/latest/meta-data",
+        "https://agent.example.com:8443/client.json",
+        "https://agent.example.com/a/../client.json",
+    ] {
+        ask(&app, &ada, client_id)
+            .await
+            .assert_status(400)
+            .assert_json(json!({ "error": "unknown_client" }));
+    }
+    http.assert_nothing_sent();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_host_that_resolves_to_the_servers_own_network_is_never_fetched_from(
+    app: Application,
+) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+
+    ask(&app, &ada, "https://localhost/oauth/client.json")
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": "unknown_client" }));
+    assert_eq!(Client::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_document_client_goes_back_only_to_its_own_redirect_uris(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("agent.example.com/*", document());
+    let ada = User::named("Ada").await?;
+    let query = request(CLIENT_ID).replace("localhost%3A4567", "evil.example.com");
+
+    app.get(format!("/oauth/authorize?{query}"))
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": "redirect_uri" }));
+
+    Ok(())
+}

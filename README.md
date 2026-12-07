@@ -1,0 +1,160 @@
+# Laravel Rust OAuth
+
+An agent such as Claude Code connects to your application's MCP server, the person signs in and agrees in the browser, and nobody copies a token.
+
+An OAuth 2.1 authorization server for [Laravel for Rust](https://laravel.com/rust/docs) applications, as the [Model Context Protocol's authorization](https://modelcontextprotocol.io/specification/draft/basic/authorization) asks for it, in the spirit of [Laravel Passport](https://laravel.com/docs/passport).
+
+This is a community package. It is not made, maintained or endorsed by Laravel. Deutsch: [README.de.md](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/README.de.md).
+
+```rust,ignore
+providers.add(
+    OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
+        .scopes(laravel_rust_mcp_access::abilities::<Area>())
+        .service_accounts::<ServiceAccount>(),
+);
+
+routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
+routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+```
+
+- **The tokens are API tokens.** An access token is a token of [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens), bound to the one resource it was asked for and working for an hour: whatever checks API tokens checks it, with the same abilities, the same rate limits and the same revocation. Agents don't count towards a person's personal tokens; they have a limit of their own, 20 unless you choose another.
+- **No open registration.** Agents name themselves by the HTTPS URL of a metadata document they publish ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), the way MCP prefers), or you register them. Nobody can create clients by asking.
+- **PKCE, exact addresses, the issuer.** S256 only; redirect URIs compared exactly, a loopback address on any port (RFC 8252); every answer carries `iss` (RFC 9207). A request whose agent or address can't be trusted is answered on the page and sent nowhere.
+- **Codes and refresh tokens work once.** A code lives a minute. A refresh token is replaced with every use, lives 30 days unused, and a grant ends after 90 days. A code or refresh token that comes back ends everything it gave (RFC 9700).
+- **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
+- **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`).
+- **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too.
+- **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour.
+
+## Requirements
+
+- Rust 1.99 or newer
+- `laravel-rust` 0.2 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
+- `laravel-rust-api-tokens` 0.3, whose provider you register too: the package issues its tokens
+
+| Feature | Default | What it does |
+| --- | --- | --- |
+| `ui` | no | The consent page, its error page and the page of connected agents, rendered with Inertia, and `laravel oauth:ui`. Without it the same routes answer JSON. |
+
+## 1. Install
+
+```sh
+cargo add laravel-rust-oauth --features ui
+laravel oauth:ui
+```
+
+The pages are built from your [shadcn/ui](https://ui.shadcn.com) components `alert`, `badge`, `button`, `checkbox`, `dialog` and `field`. While one is missing, the command writes nothing and names the ones to add.
+
+## 2. Register the provider
+
+After the provider of the API tokens, with the resource the tokens are for and the scopes an agent may ask for. With [laravel-rust-mcp-access](https://github.com/bastianhenneberg/laravel-rust-mcp-access), the resource is its endpoint and the scopes are its areas and `mcp:write`:
+
+```rust,ignore
+providers.add(
+    OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
+        .scopes(laravel_rust_mcp_access::abilities::<Area>())
+        .service_accounts::<ServiceAccount>(), // only if you have confidential clients
+);
+```
+
+| Method | Default |
+| --- | --- |
+| `access_token_minutes(m)` | 60, at most a day |
+| `refresh_token_idle_days(d)` | 30, at most as long as a grant |
+| `grant_days(d)` | 90: then the person agrees again |
+| `max_grants_per_holder(n)` | 20 agents a person may connect at once |
+
+## 3. Migrate
+
+```sh
+laravel migrate
+```
+
+Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. Run `laravel oauth:prune` daily in your schedule.
+
+## 4. Mount the routes
+
+The pages need a signed-in person, so whoever isn't signed in signs in first and comes back; the endpoints for agents need neither a session nor a CSRF token and live at the root:
+
+```rust,ignore
+routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
+routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+```
+
+| Route | What it is |
+| --- | --- |
+| `GET /.well-known/oauth-authorization-server` | The server's metadata (RFC 8414) |
+| `GET, POST, DELETE /oauth/authorize` | The consent page, allowing and refusing |
+| `POST /oauth/token` | Tokens for a code, a refresh token or client credentials |
+| `POST /oauth/revoke` | An agent ends its grant (RFC 7009) |
+| `GET /oauth/connections`, `DELETE /oauth/connections/{grant}` | The page of connected agents |
+
+The MCP endpoint names this server in its metadata (RFC 9728) and in `WWW-Authenticate`, so an agent finds it on its own: with laravel-rust-mcp-access, `McpAccessServiceProvider::authorized_by(issuer)`.
+
+## 5. What only your application knows
+
+Who may give which scope is what `HasApiTokens::may_grant` of your holders answers, as for every API token. Which agents may connect is up to you: those that publish a metadata document always may; others you register:
+
+```rust,ignore
+let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
+let service = Client::acting_for(&account, "Nightly import")?.await?; // service.secret, shown once
+```
+
+or with `laravel oauth:client`, `oauth:clients`, `oauth:rotate-secret` and `oauth:delete-client`.
+
+With laravel-rust-mcp-access, two things make the consent page offer what the token form offers:
+
+- Answer `may_grant` for an area's ability with `McpHolder::may_reach`: mcp-access asks both, this package only `may_grant`.
+- Share the translation of `mcp-access.tokens.write` with your pages, the label of the `mcp:write` scope.
+
+## 6. Switch it on
+
+The server answers while the feature flag `oauth` is on, which it is by default. Off, every route for agents and the consent page answer 404; the page of connected agents stays, so people can still disconnect.
+
+```rust,ignore
+laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
+```
+
+`laravel_rust_oauth::menu()` lists the page of connected agents for your menu.
+
+## The pages
+
+`laravel oauth:ui` writes them to `resources/js/pages/vendor/oauth` and `resources/js/vendor/oauth`. Render them inside `<OAuthUi DataTable={…} Logo={…}>`, and frame `vendor/oauth/authorize/Show` and `vendor/oauth/authorize/Error` as your sign-in pages, without the app's navigation. A test keeps them current:
+
+```rust,ignore
+#[test]
+fn the_pages_of_the_packages_are_current() {
+    laravel_rust_oauth::assert_ui_current("resources/js");
+}
+```
+
+## Events
+
+`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token.
+
+## Translations
+
+The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; override any of it under the same key in your shared translations. The errors of registering and consenting are English sentences, listed in `MESSAGES` by a name with the prefix `oauth_`. The errors of the token endpoint are OAuth's codes, for programs.
+
+## Limitations
+
+- **One resource.** Tokens are for one resource, such as the MCP endpoint.
+- **No open registration.** Dynamic client registration (RFC 7591) isn't offered: MCP prefers metadata documents, and anyone could register a client otherwise.
+- **`client_secret_basic` and `client_secret_post`.** `private_key_jwt` is to come.
+- **Opaque tokens.** No JWT: the resource asks the database, which ends a token the moment it is revoked.
+- **No step-up.** An agent that needs a scope it wasn't given asks the person again; `insufficient_scope` isn't answered yet.
+- **The agents' limit holds per request, not under a lock.** Codes of one person exchanged in the very same moment can each pass the count, so a person may end up one or two agents over it.
+- **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person starts the sign-in again.
+
+## Developing
+
+```sh
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo test --all-features --locked             # against PostgreSQL at DATABASE_URL
+cargo deny check
+npm ci && npm run types:check && npm run check && npm test
+```
+
+## License
+
+MIT. See `LICENSE`.

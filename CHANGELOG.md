@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/).
+
+## 0.1.0 – Unreleased
+
+The first version: an OAuth 2.1 authorization server, as the Model Context Protocol asks for, so that agents sign in
+to an application's MCP server in the browser instead of with a copied token.
+
+### Added
+
+- `OAuthServiceProvider` with the resource its tokens are for, the scopes an agent may ask for, service accounts, and
+  the lifetimes of access tokens (60 minutes), refresh tokens (30 days unused) and grants (90 days), and the number of
+  agents a person may connect (20).
+- The authorization code grant with PKCE (S256 only), exact redirect URIs with any port on a loopback address, the
+  issuer in every answer (RFC 9207) and resource indicators (RFC 8707).
+- Refresh tokens that rotate with every use; a reused refresh token or code ends its grant.
+- The client credentials grant for confidential clients acting for a holder of the application's own, authenticated
+  with `client_secret_basic` or `client_secret_post`.
+- Clients named by the URL of a metadata document they publish (Client ID Metadata Document), fetched over HTTPS from
+  public addresses only, and public and confidential clients the application registers: `Client::public`,
+  `Client::acting_for`, `rotate_secret`, `remove`.
+- Revocation (RFC 7009) and the server's metadata (RFC 8414).
+- The page of connected agents, where people end what they allowed; revoking an agent's API token anywhere ends its
+  grant too. `connections_of` and `disconnect` do the same for any holder, such as for a tool of an MCP server.
+- Events: `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted`, `GrantRevoked`.
+- Console commands: `oauth:client`, `oauth:clients`, `oauth:rotate-secret`, `oauth:delete-client`, `oauth:prune`.
+- The feature flag `oauth`, on unless switched off.
+- With `ui`: the consent page, its error page and the page of connected agents, in English and German, written into an
+  application with `laravel oauth:ui`, and `assert_ui_current`.

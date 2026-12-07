@@ -1,0 +1,184 @@
+mod common;
+
+use common::{User, agent, consent, exchange, token};
+use laravel::testing::prelude::*;
+use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
+use laravel_rust_oauth::{Client, Grant};
+use serde_json::{Value, json};
+
+async fn connected(app: &Application, scope: &str, kept: &[&str]) -> laravel::Result<(User, Client, Value)> {
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let code = consent(app, &ada, &client, scope, kept).await;
+    let tokens = exchange(app, &client, &code).await.json();
+
+    Ok((ada, client, tokens))
+}
+
+async fn refresh(app: &Application, client: &Client, refresh_token: &Value, scope: Option<&str>) -> TestResponse {
+    let mut form = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token.as_str().unwrap_or_default()),
+        ("client_id", client.client_id.as_str()),
+    ];
+    if let Some(scope) = scope {
+        form.push(("scope", scope));
+    }
+    token(app, &form).await
+}
+
+use laravel::testing::TestResponse;
+
+#[laravel::test(app = common::create)]
+async fn a_refresh_rotates_both_tokens_and_ends_the_old_access_token(app: Application) -> laravel::Result<()> {
+    let (ada, client, first) = connected(&app, "notes mcp:write", &["notes", "mcp:write"]).await?;
+
+    let second = refresh(&app, &client, &first["refresh_token"], None).await;
+    second.assert_ok().assert_header("cache-control", "no-store");
+    let second = second.json();
+    assert_ne!(second["refresh_token"], first["refresh_token"]);
+    assert_ne!(second["access_token"], first["access_token"]);
+    assert_eq!(second["scope"], "notes mcp:write");
+
+    app.get("/mcp")
+        .token(first["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_unauthorized();
+    app.get("/mcp")
+        .token(second["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_ok()
+        .assert_json(json!({ "holder": "Ada", "abilities": ["notes", "mcp:write"] }));
+    let grants = Grant::query().get().await?;
+    assert_eq!(grants.len(), 1);
+    assert_eq!(
+        ada.tokens()
+            .await?
+            .into_iter()
+            .filter(|token| !token.is_expired())
+            .count(),
+        1
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_refresh_token_that_comes_back_ends_the_grant(app: Application) -> laravel::Result<()> {
+    let (_, client, first) = connected(&app, "notes", &["notes"]).await?;
+    let second = refresh(&app, &client, &first["refresh_token"], None).await.json();
+
+    let replayed = refresh(&app, &client, &first["refresh_token"], None).await;
+    replayed.assert_status(400);
+    assert_eq!(replayed.json()["error"], "invalid_grant");
+    assert_eq!(Grant::query().count().await?, 0);
+    app.get("/mcp")
+        .token(second["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_unauthorized();
+    assert_eq!(
+        refresh(&app, &client, &second["refresh_token"], None).await.json()["error"],
+        "invalid_grant"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_refresh_may_narrow_the_scopes_but_never_widen_them(app: Application) -> laravel::Result<()> {
+    let (_, client, first) = connected(&app, "notes mcp:write", &["notes"]).await?;
+
+    let widened = refresh(&app, &client, &first["refresh_token"], Some("notes mcp:write")).await;
+    widened.assert_status(400);
+    assert_eq!(widened.json()["error"], "invalid_scope");
+    let unknown = refresh(&app, &client, &first["refresh_token"], Some("posts:delete")).await;
+    assert_eq!(unknown.json()["error"], "invalid_scope");
+
+    let same = refresh(&app, &client, &first["refresh_token"], Some("notes")).await;
+    same.assert_ok();
+    assert_eq!(same.json()["scope"], "notes");
+    assert_eq!(Grant::query().get().await?[0].scopes.0, ["notes"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_refresh_token_belongs_to_its_client(app: Application) -> laravel::Result<()> {
+    let (_, _, first) = connected(&app, "notes", &["notes"]).await?;
+    let other = Client::public("Other", ["http://localhost/callback"]).await?.client;
+
+    let stolen = refresh(&app, &other, &first["refresh_token"], None).await;
+    assert_eq!(stolen.json()["error"], "invalid_grant");
+    assert_eq!(Grant::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_refresh_token_unused_for_30_days_or_a_grant_past_90_days_works_no_more(
+    app: Application,
+) -> laravel::Result<()> {
+    let (_, client, first) = connected(&app, "notes", &["notes"]).await?;
+    app.travel(29.days());
+    let mut current = refresh(&app, &client, &first["refresh_token"], None).await.json();
+    app.travel(31.days());
+    assert_eq!(
+        refresh(&app, &client, &current["refresh_token"], None).await.json()["error"],
+        "invalid_grant"
+    );
+
+    let (_, client, first) = {
+        let bob = User::named("Bob").await?;
+        let code = consent(&app, &bob, &client, "notes", &["notes"]).await;
+        (bob, client.clone(), exchange(&app, &client, &code).await.json())
+    };
+    current = first;
+    for _ in 0..3 {
+        app.travel(29.days());
+        let next = refresh(&app, &client, &current["refresh_token"], None).await;
+        next.assert_ok();
+        current = next.json();
+    }
+    app.travel(4.days());
+    assert_eq!(
+        refresh(&app, &client, &current["refresh_token"], None).await.json()["error"],
+        "invalid_grant"
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_person_who_may_no_longer_use_tokens_gets_none_by_refresh(app: Application) -> laravel::Result<()> {
+    let (mut ada, client, first) = connected(&app, "notes", &["notes"]).await?;
+    laravel::model::update!(ada { is_active: false }).await?;
+
+    assert_eq!(
+        refresh(&app, &client, &first["refresh_token"], None).await.json()["error"],
+        "invalid_grant"
+    );
+    assert_eq!(ApiToken::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn ending_a_grant_loaded_before_a_refresh_ends_the_token_the_refresh_issued(
+    app: Application,
+) -> laravel::Result<()> {
+    let (_ada, client, first) = connected(&app, "notes", &["notes"]).await?;
+    let loaded_before = Grant::query().first().await?.unwrap_or_else(|| unreachable!());
+
+    let second = refresh(&app, &client, &first["refresh_token"], None).await.json();
+    loaded_before
+        .revoke(laravel_rust_oauth::events::RevokedBecause::Revoked)
+        .await?;
+
+    assert_eq!(Grant::query().count().await?, 0);
+    app.get("/mcp")
+        .token(second["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_status(401);
+
+    Ok(())
+}

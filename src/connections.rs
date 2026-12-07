@@ -125,7 +125,7 @@ async fn connected(holder: &Holder) -> laravel::Result<Vec<Connection>> {
         let client = clients.get(&grant.oauth_client_id);
         connections.push(Connection {
             id: grant.id,
-            client: client.map(|client| client.name.clone()).unwrap_or_default(),
+            client: client.map_or_default(|client| client.name.clone()),
             host: client
                 .filter(|client| client.kind == ClientKind::Document)
                 .and_then(|client| crate::document::host(&client.client_id)),
@@ -150,7 +150,6 @@ async fn connected(holder: &Holder) -> laravel::Result<Vec<Connection>> {
 /// `GET /oauth/connections`: the agents the signed-in person connected, newest first.
 pub async fn index(request: Request) -> laravel::Result<Response> {
     let holder = signed_in(&request).await?;
-    let settings = laravel::resolve::<Settings>().await?;
     let connections = connected(&holder)
         .await?
         .into_iter()
@@ -164,6 +163,7 @@ pub async fn index(request: Request) -> laravel::Result<Response> {
 
     #[cfg(feature = "ui")]
     if !request.wants_json() {
+        let settings = laravel::resolve::<Settings>().await?;
         return Ok(inertia::render(
             "vendor/oauth/connections/Index",
             props! {

@@ -152,9 +152,7 @@ pub(crate) fn host(client_id: &str) -> Option<String> {
 fn shown_name(name: Option<&str>, client_id: &str) -> String {
     match name.map(str::trim) {
         Some(name) if is_name(name) => name.to_owned(),
-        _ => host(client_id)
-            .map(|host| host.chars().take(LONGEST_NAME).collect())
-            .unwrap_or_default(),
+        _ => host(client_id).map_or_default(|host| host.chars().take(LONGEST_NAME).collect()),
     }
 }
 

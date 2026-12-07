@@ -23,11 +23,7 @@ fn basic(id: &str, secret: &str) -> String {
 #[laravel::test(app = common::create)]
 async fn a_service_account_gets_a_token_with_its_secret_and_no_browser(app: Application) -> laravel::Result<()> {
     let (account, new) = service().await?;
-    let secret = new
-        .secret
-        .as_ref()
-        .map(|secret| secret.expose().to_owned())
-        .unwrap_or_default();
+    let secret = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
     assert!(secret.starts_with("oauth_cs_"));
 
     let answer = app
@@ -112,11 +108,7 @@ async fn each_kind_of_client_uses_its_own_grant_and_scopes_its_holder_may_give(
     app: Application,
 ) -> laravel::Result<()> {
     let (_, new) = service().await?;
-    let secret = new
-        .secret
-        .as_ref()
-        .map(|secret| secret.expose().to_owned())
-        .unwrap_or_default();
+    let secret = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
     let public = agent().await?;
 
     let public_credentials = token(
@@ -160,11 +152,7 @@ async fn each_kind_of_client_uses_its_own_grant_and_scopes_its_holder_may_give(
 #[laravel::test(app = common::create)]
 async fn a_new_secret_ends_the_old_one_and_its_token(app: Application) -> laravel::Result<()> {
     let (_, mut new) = service().await?;
-    let old = new
-        .secret
-        .as_ref()
-        .map(|secret| secret.expose().to_owned())
-        .unwrap_or_default();
+    let old = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
     let tokens = app
         .post("/oauth/token")
         .header("authorization", basic(&new.client.client_id, &old))
@@ -196,11 +184,7 @@ async fn a_new_secret_ends_the_old_one_and_its_token(app: Application) -> larave
 #[laravel::test(app = common::create)]
 async fn a_service_account_that_may_no_longer_use_tokens_gets_none(app: Application) -> laravel::Result<()> {
     let (mut account, new) = service().await?;
-    let secret = new
-        .secret
-        .as_ref()
-        .map(|secret| secret.expose().to_owned())
-        .unwrap_or_default();
+    let secret = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
     laravel::model::update!(account { is_active: false }).await?;
 
     let refused = app

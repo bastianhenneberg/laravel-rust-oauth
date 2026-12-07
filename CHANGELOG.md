@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.1.1 – 2026-12-07
+
+### Fixed
+
+- The consent page fetches a client's metadata document, and stores the client, only for someone signed in who may
+  consent; anyone else gets `refused` without a request going out.
+- `oauth:prune` deletes clients that described themselves by a document, last fetched more than a day ago and with no
+  grant. They are fetched again on their next request.
+
 ## 0.1.0 – 2026-12-07
 
 The first version: an OAuth 2.1 authorization server, as the Model Context Protocol asks for, so that agents sign in

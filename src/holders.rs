@@ -16,6 +16,16 @@ pub(crate) struct Holder {
     pub(crate) id: i64,
 }
 
+impl Holder {
+    /// `holder` as it is stored: a person and a service account with the same key are two holders.
+    pub(crate) fn of<H: HasApiTokens>(holder: &H) -> laravel::Result<Self> {
+        Ok(Self {
+            kind: holder.holder_kind().to_owned(),
+            id: stored_holder_id(holder)?,
+        })
+    }
+}
+
 /// The person signed in to the browser, who consents, with the scopes they may give.
 #[derive(Debug, Clone)]
 pub(crate) struct Person {
@@ -107,10 +117,7 @@ async fn signed_in<U: HasApiTokens + Authenticatable>(
     }
 
     Ok(Some(Person {
-        holder: Holder {
-            kind: user.holder_kind().to_owned(),
-            id: stored_holder_id(&user)?,
-        },
+        holder: Holder::of(&user)?,
         grantable: grantable(&user, scopes).await?,
     }))
 }
@@ -139,7 +146,7 @@ async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Re
     let Some(found) = H::find_token_holder(&holder.kind, key).await? else {
         return Ok(None);
     };
-    if found.holder_kind() != holder.kind || stored_holder_id(&found)? != holder.id || !found.may_use_tokens().await? {
+    if Holder::of(&found)? != holder || !found.may_use_tokens().await? {
         return Ok(None);
     }
     let scopes = grantable(&found, &issue.scopes).await?;

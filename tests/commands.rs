@@ -60,6 +60,10 @@ async fn the_operator_gives_a_confidential_client_a_new_secret(app: Application)
 async fn the_operator_registers_a_client_acting_for_a_service_account(app: Application) -> laravel::Result<()> {
     let account = ServiceAccount::named("Import").await?;
     let ada = User::named("Ada").await?;
+    assert_eq!(
+        account.id, ada.id,
+        "a person with the account's key, who still isn't its holder"
+    );
 
     app.command(&format!(
         "oauth:client Nightly --acting-for service_account:{}",

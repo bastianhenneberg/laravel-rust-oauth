@@ -80,11 +80,7 @@ struct Listed {
 ///
 /// When the grants or their clients can't be read, or `holder` has no stored key.
 pub async fn connections_of<H: HasApiTokens>(holder: &H) -> laravel::Result<Vec<Connection>> {
-    connected(&Holder {
-        kind: holder.holder_kind().to_owned(),
-        id: stored_holder_id(holder)?,
-    })
-    .await
+    connected(&Holder::of(holder)?).await
 }
 
 /// Ends the grant `id` of `holder` with its tokens, as the page's button does; `false` when `holder` has no grant

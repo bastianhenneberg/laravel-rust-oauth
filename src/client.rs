@@ -124,12 +124,7 @@ impl Client {
     ///
     /// When the holder's key doesn't fit a signed 64-bit integer.
     pub fn acting_for<H: HasApiTokens>(holder: &H, name: impl Into<String>) -> laravel::Result<PendingClient> {
-        let holder = Holder {
-            kind: holder.holder_kind().to_owned(),
-            id: stored_holder_id(holder)?,
-        };
-
-        Ok(Self::acting_for_stored(holder, name))
+        Ok(Self::acting_for_stored(Holder::of(holder)?, name))
     }
 
     /// A confidential client acting for the holder stored as `holder`, found by the console.
@@ -159,9 +154,8 @@ impl Client {
     /// Whether it is a confidential client acting for `holder`, such as before a page of the holder's changes it.
     #[must_use]
     pub fn is_acting_for<H: HasApiTokens>(&self, holder: &H) -> bool {
-        self.holder().is_some_and(|acting| {
-            acting.kind == holder.holder_kind() && stored_holder_id(holder).is_ok_and(|id| id == acting.id)
-        })
+        self.holder()
+            .is_some_and(|acting| Holder::of(holder).is_ok_and(|holder| holder == acting))
     }
 
     /// The client `client_id` names, registered or already seen.

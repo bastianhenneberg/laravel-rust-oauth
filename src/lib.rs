@@ -2,6 +2,9 @@
 //! agent such as Claude Code connects to the application's MCP server, the person signs in and agrees in the
 //! browser, and nobody copies a token.
 //!
+//! Early release: the API may still change before 1.0. Versions follow semver, so a change that breaks your code
+//! comes with a new minor version (0.x) and a note in CHANGELOG.md.
+//!
 //! The tokens it issues are API tokens of `laravel-rust-api-tokens`, bound to one resource and working for an hour:
 //! whatever checks API tokens checks them too. On top come the clients, the consent page, the codes with PKCE, the
 //! refresh tokens that rotate on every use, and the page where people end what they allowed.

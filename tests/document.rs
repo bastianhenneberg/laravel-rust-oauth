@@ -281,7 +281,12 @@ async fn pruning_deletes_document_clients_nobody_connected_after_a_day(app: Appl
 }
 
 fn keeping_unused_clients_two_days() -> Application {
-    common::configure(common::provider().unused_clients_kept_hours(48).prune_daily_at("05:45")).create()
+    common::configure(
+        common::provider()
+            .keep_unused_clients_for(2.days())
+            .prune_daily_at("05:45"),
+    )
+    .create()
 }
 
 /// The package's pruning in the schedule, as `schedule:list --json` shows it.

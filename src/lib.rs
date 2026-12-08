@@ -143,11 +143,12 @@ impl OAuthServiceProvider {
         self
     }
 
-    /// How many hours a client that described itself by a document stays stored without a grant: 24 unless set. Its
-    /// row only keeps the document, fetched again on its next request anyway.
+    /// Keep a client that described itself by a document for `age` without a grant; 24 hours unless set. Its row only
+    /// keeps the document, fetched again on its next request anyway. The package deletes older ones every day with
+    /// `oauth:prune`.
     #[must_use]
-    pub fn unused_clients_kept_hours(mut self, hours: u16) -> Self {
-        self.settings.unused_client_hours = hours;
+    pub fn keep_unused_clients_for(mut self, age: impl Into<laravel::time::ExactDuration>) -> Self {
+        self.settings.keep_unused_clients_for = *age.into();
         self
     }
 

@@ -72,7 +72,7 @@ providers.add(
 laravel migrate
 ```
 
-Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. The package deletes what can't be used any more every day at 03:29 UTC with `oauth:prune`, which it schedules itself on one runner, and with it clients that described themselves by a document and stayed unused for 24 hours; set `.prune_daily_at("02:45")` and `.unused_clients_kept_hours(48)` on the provider for others.
+Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. The package deletes what can't be used any more every day at 03:29 UTC with `oauth:prune`, which it schedules itself on one runner, and with it clients that described themselves by a document and stayed unused for 24 hours; set `.prune_daily_at("02:45")` and `.keep_unused_clients_for(2.days())` on the provider for others.
 
 ## 4. Mount the routes
 

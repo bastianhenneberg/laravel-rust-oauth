@@ -28,8 +28,8 @@ The pages people use in the browser bring `Authenticate` with them, and the pack
 ### Added
 
 - The provider schedules `oauth:prune` daily on one runner, at 03:29 UTC unless `prune_daily_at` says otherwise.
-- `unused_clients_kept_hours`: how long a client that described itself by a document stays without a grant, 24 hours
-  unless set.
+- `keep_unused_clients_for`: how long a client that described itself by a document stays without a grant, as a
+  `laravel::time` duration such as `2.days()`, 24 hours unless set; like `keep_log_for` of mcp-access.
 
 ### Changed
 

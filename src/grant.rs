@@ -528,7 +528,7 @@ async fn revoke_token(id: Option<i64>) -> laravel::Result<()> {
 ///
 /// When they can't be deleted.
 pub async fn prune() -> laravel::Result<u64> {
-    let unused_client_hours = laravel::resolve::<Settings>().await?.unused_client_hours;
+    let keep_unused_clients_for = laravel::resolve::<Settings>().await?.keep_unused_clients_for;
     let before = laravel::now().minus(1.hours()).timestamp();
     let codes = AuthorizationCode::query()
         .filter(AuthorizationCode::expires_at.lt(before))
@@ -546,7 +546,7 @@ pub async fn prune() -> laravel::Result<u64> {
     let documents = Client::query()
         .filter(
             Client::kind.eq(ClientKind::Document)
-                & Client::fetched_at.lt(laravel::now().minus(i64::from(unused_client_hours).hours()).timestamp())
+                & Client::fetched_at.lt(laravel::now().timestamp().checked_sub(keep_unused_clients_for)?)
                 & Client::id.is_not_in(db::table("oauth_grants").select(["oauth_client_id"])),
         )
         .delete()

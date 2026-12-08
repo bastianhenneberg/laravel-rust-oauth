@@ -5,7 +5,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use laravel::auth::{Authenticatable, Authenticate, RememberToken};
+use laravel::auth::{Authenticatable, RememberToken};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 #[cfg(feature = "ui")]
@@ -153,6 +153,7 @@ pub fn configure(oauth: OAuthServiceProvider) -> ApplicationBuilder {
         .with_migrations(migrations())
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
+            auth.discover(env!("CARGO_CRATE_NAME"));
         })
         .with_providers(move |providers| {
             providers.add(
@@ -185,11 +186,9 @@ pub fn configure(oauth: OAuthServiceProvider) -> ApplicationBuilder {
                 })
                 .api_prefix("");
             routing.web(|route| {
-                route.middleware(Authenticate).group(laravel_rust_oauth::routes);
-                route
-                    .prefix("/settings")
-                    .middleware(Authenticate)
-                    .group(laravel_rust_api_tokens::routes);
+                route.get("/login", login);
+                route.group(laravel_rust_oauth::routes);
+                route.prefix("/settings").group(laravel_rust_api_tokens::routes);
             });
         })
         .with_middleware(|middleware, _| {
@@ -208,6 +207,12 @@ pub fn configure(oauth: OAuthServiceProvider) -> ApplicationBuilder {
             ("CACHE_STORE", "database"),
         ])
         .refresh_database()
+}
+
+/// Where `Authenticate` sends a guest's browser.
+#[laravel::auth::page(login)]
+async fn login() -> &'static str {
+    "login"
 }
 
 pub fn create() -> Application {

@@ -52,7 +52,10 @@ async fn a_person_disconnects_an_agent_and_its_tokens_end_at_once(app: Applicati
         .unwrap_or_else(|| unreachable!("Ada connected"));
     let path = format!("/oauth/connections/{}", grant.id);
 
-    app.delete(&path).await.assert_unauthorized();
+    app.delete(&path)
+        .header("accept", "application/json")
+        .await
+        .assert_unauthorized();
     app.delete(&path)
         .acting_as(&bob)
         .header("accept", "application/json")

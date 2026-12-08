@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.0 – 2026-12-08
+
+The pages people use in the browser bring `Authenticate` with them, and the package moves to laravel-rust-api-tokens
+0.4, whose holders always answer what their tokens may do.
+
+### Upgrading
+
+1. Raise the dependency to `0.2` together with laravel-rust-api-tokens `0.4`, whose `HasApiTokens` needs
+   `may_use_tokens` and `may_grant` from every holder (see its CHANGELOG).
+2. Take `Authenticate` out from in front of `routes`:
+
+   ```rust,ignore
+   // before
+   routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+   // now
+   routing.web(|route| route.group(laravel_rust_oauth::routes));
+   ```
+
+### Changed
+
+- `routes` mounts the framework's `Authenticate` in front of the consent page and the page of connected agents: a
+  guest is sent to the login page and comes back to the request. Mounted without it, a guest's consent was refused
+  back to the agent with `access_denied`.
+- Requires laravel-rust-api-tokens 0.4.
+
+### Semver
+
+A minor release, because laravel-rust-api-tokens, whose `HasApiTokens` this package's public API uses, moves to 0.4.
+
 ## 0.1.2 – 2026-12-07
 
 ### Fixed

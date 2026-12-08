@@ -45,7 +45,7 @@ mod switch;
 #[cfg(feature = "ui")]
 mod ui;
 
-use laravel::auth::Authenticatable;
+use laravel::auth::{Authenticatable, Authenticate};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::Throttle;
@@ -160,20 +160,22 @@ impl ServiceProvider for OAuthServiceProvider {
 /// The routes people use in the browser.
 ///
 /// The consent page at `/oauth/authorize`, answering while [`authorization_server`] is on, and the page of their
-/// connected agents at `/oauth/connections`. Mount them where
-/// the application's signed-in people are, so whoever isn't signed in signs in first and comes back:
+/// connected agents at `/oauth/connections`. They bring the framework's `Authenticate` with them, so whoever isn't
+/// signed in signs in first and comes back. Mount them among the application's web routes:
 ///
 /// ```ignore
-/// route.middleware(Authenticate).group(laravel_rust_oauth::routes);
+/// routing.web(|route| route.group(laravel_rust_oauth::routes));
 /// ```
 pub fn routes(route: &mut Router) {
-    route.middleware(switch::while_switched_on()).group(|route| {
-        route.get("/oauth/authorize", authorize::show);
-        route.post("/oauth/authorize", authorize::store);
-        route.delete("/oauth/authorize", authorize::destroy);
+    route.middleware(Authenticate).group(|route| {
+        route.middleware(switch::while_switched_on()).group(|route| {
+            route.get("/oauth/authorize", authorize::show);
+            route.post("/oauth/authorize", authorize::store);
+            route.delete("/oauth/authorize", authorize::destroy);
+        });
+        route.get("/oauth/connections", connections::index);
+        route.delete("/oauth/connections/{grant}", connections::destroy);
     });
-    route.get("/oauth/connections", connections::index);
-    route.delete("/oauth/connections/{grant}", connections::destroy);
 }
 
 /// The routes clients call without a browser.
@@ -185,7 +187,9 @@ pub fn routes(route: &mut Router) {
 /// route.group(laravel_rust_oauth::client_routes);
 /// ```
 ///
-/// Failed client authentications and unknown codes or refresh tokens are limited to 30 a minute per address.
+/// They are open on purpose: a client proves itself on every request with its credentials, a code or a refresh token
+/// (RFC 6749, section 2.3), and no session would know it. Failed client authentications and unknown codes or refresh
+/// tokens are limited to 30 a minute per address.
 pub fn client_routes(route: &mut Router) {
     route.middleware(switch::while_switched_on()).group(|route| {
         route.get("/.well-known/oauth-authorization-server", endpoints::metadata);

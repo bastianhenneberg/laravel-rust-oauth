@@ -102,8 +102,10 @@ async fn a_guest_signs_in_first_and_comes_back_to_the_request(app: Application) 
 
     app.get(format!("/oauth/authorize?{}", authorization(&client, "notes")))
         .await
-        .assert_unauthorized();
+        .assert_redirect_to("/login");
+    app.get("/oauth/connections").await.assert_redirect_to("/login");
     app.post("/oauth/authorize")
+        .header("accept", "application/json")
         .json(json!({ "authorization": "anything", "scopes": ["notes"] }))
         .await
         .assert_unauthorized();

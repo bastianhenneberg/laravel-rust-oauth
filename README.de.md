@@ -16,7 +16,7 @@ providers.add(
 );
 
 routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
-routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
 
 - **Die Tokens sind API-Tokens.** Ein Zugriffstoken ist ein Token von [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens), gebunden an die eine Ressource, für die es erbeten wurde, und eine Stunde gültig: Was API-Tokens prüft, prüft auch dieses, mit denselben Fähigkeiten, Ratenlimits und demselben Widerruf. Agenten zählen nicht zu den persönlichen Tokens; sie haben eine eigene Grenze, 20, wenn du keine andere wählst.
@@ -76,11 +76,11 @@ Vier Tabellen: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` und 
 
 ## 4. Routen einhängen
 
-Die Seiten brauchen eine angemeldete Person, wer nicht angemeldet ist, meldet sich erst an und kommt zurück; die Endpunkte für Agenten brauchen weder Session noch CSRF-Token und liegen an der Wurzel:
+Die Seiten brauchen eine angemeldete Person und bringen `Authenticate` mit: Wer nicht angemeldet ist, meldet sich erst an und kommt zurück; die Endpunkte für Agenten brauchen weder Session noch CSRF-Token und liegen an der Wurzel:
 
 ```rust,ignore
 routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
-routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
 
 | Route | Was sie ist |

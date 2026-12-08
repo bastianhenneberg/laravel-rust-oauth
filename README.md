@@ -16,7 +16,7 @@ providers.add(
 );
 
 routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
-routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
 
 - **The tokens are API tokens.** An access token is a token of [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens), bound to the one resource it was asked for and working for an hour: whatever checks API tokens checks it, with the same abilities, the same rate limits and the same revocation. Agents don't count towards a person's personal tokens; they have a limit of their own, 20 unless you choose another.
@@ -76,11 +76,11 @@ Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `o
 
 ## 4. Mount the routes
 
-The pages need a signed-in person, so whoever isn't signed in signs in first and comes back; the endpoints for agents need neither a session nor a CSRF token and live at the root:
+The pages need a signed-in person and bring `Authenticate` with them, so whoever isn't signed in signs in first and comes back; the endpoints for agents need neither a session nor a CSRF token and live at the root:
 
 ```rust,ignore
 routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
-routing.web(|route| route.middleware(Authenticate).group(laravel_rust_oauth::routes));
+routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
 
 | Route | What it is |

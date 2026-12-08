@@ -279,3 +279,49 @@ async fn pruning_deletes_document_clients_nobody_connected_after_a_day(app: Appl
 
     Ok(())
 }
+
+fn keeping_unused_clients_two_days() -> Application {
+    common::configure(common::provider().unused_clients_kept_hours(48).prune_daily_at("05:45")).create()
+}
+
+/// The package's pruning in the schedule, as `schedule:list --json` shows it.
+async fn scheduled_pruning(app: &Application) -> laravel::Result<Option<Value>> {
+    let listed = app.command("schedule:list --json").await;
+    listed.assert_successful();
+    let tasks: Vec<Value> = serde_json::from_str(listed.output().trim())?;
+
+    Ok(tasks.into_iter().find(|task| {
+        task["command"]
+            .as_str()
+            .is_some_and(|command| command.ends_with(" oauth:prune"))
+    }))
+}
+
+#[laravel::test(app = common::create)]
+async fn the_package_prunes_every_day_on_one_runner(app: Application) -> laravel::Result<()> {
+    let pruning = scheduled_pruning(&app).await?.unwrap();
+
+    assert_eq!(pruning["expression"], "29 3 * * *");
+    assert_eq!(pruning["on_one_server"], true);
+
+    Ok(())
+}
+
+#[laravel::test(app = keeping_unused_clients_two_days)]
+async fn unused_document_clients_are_kept_as_long_as_the_application_set(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with("agent.example.com/*", document());
+    let ada = User::named("Ada").await?;
+    ask(&app, &ada, CLIENT_ID).await.assert_ok();
+    let stored = Client::query().count().await?;
+
+    app.travel(47.hours());
+    app.command("oauth:prune").await.assert_successful();
+    assert_eq!(Client::query().count().await?, stored);
+
+    app.travel(2.hours());
+    app.command("oauth:prune").await.assert_successful();
+    assert_eq!(Client::query().count().await?, stored - 1);
+    assert_eq!(scheduled_pruning(&app).await?.unwrap()["expression"], "45 5 * * *");
+
+    Ok(())
+}

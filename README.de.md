@@ -72,7 +72,7 @@ providers.add(
 laravel migrate
 ```
 
-Vier Tabellen: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` und `oauth_refresh_tokens`. Lass `laravel oauth:prune` täglich im Zeitplan laufen.
+Vier Tabellen: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` und `oauth_refresh_tokens`. Das Paket löscht, was nicht mehr nutzbar ist, jeden Tag um 03:29 UTC mit `oauth:prune`, das es selbst auf einem Runner einplant, und mit ihm Clients, die sich per Dokument beschrieben haben und 24 Stunden unbenutzt blieben; setze `.prune_daily_at("02:45")` und `.unused_clients_kept_hours(48)` am Provider für andere Werte.
 
 ## 4. Routen einhängen
 
@@ -112,13 +112,13 @@ Mit laravel-rust-mcp-access sorgen zwei Dinge dafür, dass die Zustimmungsseite 
 
 ## 6. Einschalten
 
-Der Server antwortet, solange das Feature-Flag `oauth` an ist, und das ist es von Haus aus. Aus, antworten alle Routen für Agenten und die Zustimmungsseite mit 404; die Seite der verbundenen Agenten bleibt, damit Personen weiter trennen können.
+Der Server antwortet, solange das Feature-Flag `oauth` an ist, und das ist es von Haus aus. Aus, ist er weg: Alle Routen für Agenten, die Zustimmungsseite und die Seite der verbundenen Agenten antworten mit 404, und `menu()` liefert nichts. Clients und Freigaben bleiben und sind wieder da, sobald er an ist. Schon ausgestellte Tokens sind API-Tokens und wirken bis zu ihrem Ablauf; widerrufe sie als API-Tokens, um sie früher zu beenden.
 
 ```rust,ignore
 laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
 ```
 
-`laravel_rust_oauth::menu()` nennt die Seite der verbundenen Agenten für dein Menü.
+`laravel_rust_oauth::menu().await?` nennt die Seite der verbundenen Agenten für dein Menü, und nichts, solange der Server aus ist.
 
 ## Die Seiten
 

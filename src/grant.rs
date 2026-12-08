@@ -25,9 +25,6 @@ const CODE_PREFIX: &str = "oauth_ac_";
 const REFRESH_PREFIX: &str = "oauth_rt_";
 /// How long an authorization code may be exchanged (RFC 9700 §4.2.1 asks for a short time).
 const CODE_SECONDS: i64 = 60;
-/// How long a client that described itself by a document stays stored without a grant. Its row only keeps the
-/// document, fetched again on its next request anyway; a day lies well past a consent page left open and a code.
-const UNUSED_DOCUMENT_HOURS: i64 = 24;
 
 /// What a client may do for a holder: the scopes, the one resource its tokens open, and its access token.
 ///
@@ -524,12 +521,14 @@ async fn revoke_token(id: Option<i64>) -> laravel::Result<()> {
 /// Deletes what can't be used any more, as `oauth:prune` does; returns how many rows went.
 ///
 /// That is codes and refresh tokens past their end and grants an hour after theirs, and clients that described
-/// themselves by a document, fetched more than a day ago, without a grant.
+/// themselves by a document without a grant, fetched longer ago than the provider keeps them: a day unless set, well
+/// past a consent page left open and a code.
 ///
 /// # Errors
 ///
 /// When they can't be deleted.
 pub async fn prune() -> laravel::Result<u64> {
+    let unused_client_hours = laravel::resolve::<Settings>().await?.unused_client_hours;
     let before = laravel::now().minus(1.hours()).timestamp();
     let codes = AuthorizationCode::query()
         .filter(AuthorizationCode::expires_at.lt(before))
@@ -547,7 +546,7 @@ pub async fn prune() -> laravel::Result<u64> {
     let documents = Client::query()
         .filter(
             Client::kind.eq(ClientKind::Document)
-                & Client::fetched_at.lt(laravel::now().minus(UNUSED_DOCUMENT_HOURS.hours()).timestamp())
+                & Client::fetched_at.lt(laravel::now().minus(i64::from(unused_client_hours).hours()).timestamp())
                 & Client::id.is_not_in(db::table("oauth_grants").select(["oauth_client_id"])),
         )
         .delete()

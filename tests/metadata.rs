@@ -48,7 +48,9 @@ async fn without_service_accounts_there_is_no_client_credentials_grant(app: Appl
 }
 
 #[laravel::test(app = common::create)]
-async fn switched_off_the_server_answers_nothing_but_the_connections_stay(app: Application) -> laravel::Result<()> {
+async fn switched_off_the_server_and_its_pages_are_gone_and_come_back_as_they_were(
+    app: Application,
+) -> laravel::Result<()> {
     let ada = common::User::named("Ada").await?;
     let client = common::agent().await?;
     feature::deactivate(laravel_rust_oauth::authorization_server).await?;
@@ -72,7 +74,17 @@ async fn switched_off_the_server_answers_nothing_but_the_connections_stay(app: A
         .acting_as(&ada)
         .header("accept", "application/json")
         .await
+        .assert_not_found();
+    assert_eq!(laravel_rust_oauth::menu().await?, Vec::new());
+
+    feature::activate(laravel_rust_oauth::authorization_server).await?;
+    app.get("/oauth/connections")
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await
         .assert_ok();
+    assert_eq!(laravel_rust_oauth::menu().await?.len(), 1);
+    app.assert_model_exists(&client).await;
 
     Ok(())
 }

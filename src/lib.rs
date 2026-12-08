@@ -142,6 +142,22 @@ impl OAuthServiceProvider {
         self.settings.max_grants_per_holder = grants;
         self
     }
+
+    /// How many hours a client that described itself by a document stays stored without a grant: 24 unless set. Its
+    /// row only keeps the document, fetched again on its next request anyway.
+    #[must_use]
+    pub fn unused_clients_kept_hours(mut self, hours: u16) -> Self {
+        self.settings.unused_client_hours = hours;
+        self
+    }
+
+    /// Delete what can't be used any more every day at `time`, `HH:MM` in UTC; 03:29 unless set. The package
+    /// schedules `oauth:prune` itself, on one runner. An invalid time keeps the application from starting.
+    #[must_use]
+    pub fn prune_daily_at(mut self, time: impl Into<String>) -> Self {
+        self.settings.prune_at = time.into();
+        self
+    }
 }
 
 impl ServiceProvider for OAuthServiceProvider {
@@ -150,6 +166,10 @@ impl ServiceProvider for OAuthServiceProvider {
         app.discover(env!("CARGO_CRATE_NAME"));
         app.instance(self.settings.clone());
         app.instance(self.holders);
+        app.schedule()
+            .command("oauth:prune")
+            .daily_at(&self.settings.prune_at)
+            .on_one_runner();
     }
 
     fn boot(&self, _app: &Container) -> impl Future<Output = laravel::Result<()>> + Send {
@@ -159,23 +179,24 @@ impl ServiceProvider for OAuthServiceProvider {
 
 /// The routes people use in the browser.
 ///
-/// The consent page at `/oauth/authorize`, answering while [`authorization_server`] is on, and the page of their
-/// connected agents at `/oauth/connections`. They bring the framework's `Authenticate` with them, so whoever isn't
+/// The consent page at `/oauth/authorize` and the page of their connected agents at `/oauth/connections`, answering
+/// while [`authorization_server`] is on. They bring the framework's `Authenticate` with them, so whoever isn't
 /// signed in signs in first and comes back. Mount them among the application's web routes:
 ///
 /// ```ignore
 /// routing.web(|route| route.group(laravel_rust_oauth::routes));
 /// ```
 pub fn routes(route: &mut Router) {
-    route.middleware(Authenticate).group(|route| {
-        route.middleware(switch::while_switched_on()).group(|route| {
+    route
+        .middleware(switch::while_switched_on())
+        .middleware(Authenticate)
+        .group(|route| {
             route.get("/oauth/authorize", authorize::show);
             route.post("/oauth/authorize", authorize::store);
             route.delete("/oauth/authorize", authorize::destroy);
+            route.get("/oauth/connections", connections::index);
+            route.delete("/oauth/connections/{grant}", connections::destroy);
         });
-        route.get("/oauth/connections", connections::index);
-        route.delete("/oauth/connections/{grant}", connections::destroy);
-    });
 }
 
 /// The routes clients call without a browser.

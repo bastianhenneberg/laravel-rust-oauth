@@ -14,6 +14,8 @@ pub(crate) struct Settings {
     pub(crate) refresh_token_idle_days: u16,
     pub(crate) grant_days: u16,
     pub(crate) max_grants_per_holder: u64,
+    pub(crate) unused_client_hours: u16,
+    pub(crate) prune_at: String,
 }
 
 impl Settings {
@@ -25,6 +27,8 @@ impl Settings {
             refresh_token_idle_days: 30,
             grant_days: 90,
             max_grants_per_holder: 20,
+            unused_client_hours: 24,
+            prune_at: "03:29".to_owned(),
         }
     }
 

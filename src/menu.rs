@@ -1,5 +1,6 @@
 //! The package's page for the application's menu, as data: where it shows up is the application's decision.
 
+use laravel::feature;
 use laravel::prelude::*;
 use serde::Serialize;
 
@@ -13,13 +14,18 @@ pub struct MenuItem {
     pub href: String,
 }
 
-/// The pages of the package, in menu order: the signed-in person's connected agents. It answers whether the server
-/// is switched on or not, so grants can be ended while it is off.
+/// The pages of the package, in menu order: the signed-in person's connected agents.
+///
+/// None while the server is [switched off](crate::authorization_server): its pages answer `404` then.
 ///
 /// # Errors
 ///
-/// When [`routes`](crate::routes) aren't mounted.
-pub fn menu() -> laravel::Result<Vec<MenuItem>> {
+/// When the switch can't be read, or [`routes`](crate::routes) aren't mounted.
+pub async fn menu() -> laravel::Result<Vec<MenuItem>> {
+    if !feature::active(crate::authorization_server).await? {
+        return Ok(Vec::new());
+    }
+
     Ok(vec![MenuItem {
         label: "oauth.connections.title",
         href: route!(crate::connections::index)?,

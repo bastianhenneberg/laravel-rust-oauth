@@ -22,16 +22,29 @@ The pages people use in the browser bring `Authenticate` with them, and the pack
    routing.web(|route| route.group(laravel_rust_oauth::routes));
    ```
 
+3. Call `menu().await?` where you called `menu()`.
+4. Take your scheduled task for `oauth:prune` or `prune()` out: the package schedules it.
+
+### Added
+
+- The provider schedules `oauth:prune` daily on one runner, at 03:29 UTC unless `prune_daily_at` says otherwise.
+- `unused_clients_kept_hours`: how long a client that described itself by a document stays without a grant, 24 hours
+  unless set.
+
 ### Changed
 
 - `routes` mounts the framework's `Authenticate` in front of the consent page and the page of connected agents: a
   guest is sent to the login page and comes back to the request. Mounted without it, a guest's consent was refused
   back to the agent with `access_denied`.
+- Switched off, the page of connected agents answers `404` too, where it stayed to disconnect, and `menu()` lists
+  nothing. Clients and grants stay, and are there again once the server is on.
+- `menu()` is async and returns a `Result`, as it reads the switch.
 - Requires laravel-rust-api-tokens 0.4.
 
 ### Semver
 
-A minor release, because laravel-rust-api-tokens, whose `HasApiTokens` this package's public API uses, moves to 0.4.
+A minor release: `menu()` is async, the page of connected agents answers `404` while the server is off, and
+laravel-rust-api-tokens, whose `HasApiTokens` this package's public API uses, moves to 0.4.
 
 ## 0.1.2 – 2026-12-07
 

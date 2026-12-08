@@ -72,7 +72,7 @@ providers.add(
 laravel migrate
 ```
 
-Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. Run `laravel oauth:prune` daily in your schedule.
+Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. The package deletes what can't be used any more every day at 03:29 UTC with `oauth:prune`, which it schedules itself on one runner, and with it clients that described themselves by a document and stayed unused for 24 hours; set `.prune_daily_at("02:45")` and `.unused_clients_kept_hours(48)` on the provider for others.
 
 ## 4. Mount the routes
 
@@ -112,13 +112,13 @@ With laravel-rust-mcp-access, two things make the consent page offer what the to
 
 ## 6. Switch it on
 
-The server answers while the feature flag `oauth` is on, which it is by default. Off, every route for agents and the consent page answer 404; the page of connected agents stays, so people can still disconnect.
+The server answers while the feature flag `oauth` is on, which it is by default. Off, it is gone: every route for agents, the consent page and the page of connected agents answer 404, and `menu()` lists nothing. Clients and grants stay, and are there again once it is on. Tokens already issued are API tokens and work until they expire; revoke them as API tokens to end them sooner.
 
 ```rust,ignore
 laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
 ```
 
-`laravel_rust_oauth::menu()` lists the page of connected agents for your menu.
+`laravel_rust_oauth::menu().await?` lists the page of connected agents for your menu, and nothing while the server is off.
 
 ## The pages
 

@@ -280,6 +280,20 @@ async fn pruning_deletes_document_clients_nobody_connected_after_a_day(app: Appl
     Ok(())
 }
 
+#[laravel::test(app = common::create)]
+async fn pruning_keeps_registered_clients_whenever_they_were_fetched(app: Application) -> laravel::Result<()> {
+    let mut registered = common::agent().await?;
+    let fetched_at = Some(laravel::now().timestamp());
+    update!(registered { fetched_at }).await?;
+
+    app.travel(2.days());
+    app.command("oauth:prune").await.assert_successful();
+
+    assert_eq!(Client::query().count().await?, 1);
+
+    Ok(())
+}
+
 fn keeping_unused_clients_two_days() -> Application {
     common::configure(
         common::provider()

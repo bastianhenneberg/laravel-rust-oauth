@@ -4,6 +4,7 @@ use common::{
     ADMIN, NOTES, REDIRECT_URI, RESOURCE, User, VERIFIER, agent, authorization, challenge, consent, exchange,
     parameter, token,
 };
+use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
@@ -177,6 +178,25 @@ async fn a_request_without_pkce_for_another_resource_or_an_unknown_scope_goes_ba
         assert_eq!(parameter(&location, "iss").as_deref(), Some("http://localhost"));
         assert_eq!(parameter(&location, "code"), None);
     }
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn someone_who_may_not_use_tokens_sends_a_registered_agent_back_with_access_denied(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut locked = User::named("Locked").await?;
+    update!(locked { is_active: false }).await?;
+    let client = agent().await?;
+
+    let answer = ask(&app, &locked, &authorization(&client, "notes")).await;
+
+    answer.assert_ok();
+    let location = answer.json()["redirect_to"].as_str().unwrap_or_default().to_owned();
+    assert!(location.starts_with(REDIRECT_URI), "{location}");
+    assert_eq!(parameter(&location, "error").as_deref(), Some("access_denied"));
+    assert_eq!(parameter(&location, "state").as_deref(), Some("xyz"));
 
     Ok(())
 }

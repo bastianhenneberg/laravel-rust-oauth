@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.2 – 2026-12-09
+
+### Changed
+
+- `oauth:prune` says what it deletes: codes, refresh tokens and grants that can't be used any more, and clients
+  described by a document that nobody connected for a day, or for the time set with `keep_unused_clients_for`.
+
+### Documentation
+
+- The README says under Limitations that the switch holds `true` or `false`: the framework counts any other
+  value stored for `oauth` in the `features` table as on. Change it only through the package or `laravel::feature`.
+
 ## 0.2.1 – 2026-12-09
 
 ### Fixed

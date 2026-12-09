@@ -131,7 +131,8 @@ pub async fn rotate_secret(
     Ok(())
 }
 
-/// Delete codes, refresh tokens, grants and unused clients that can't be used any more. Scheduled daily by the package.
+/// Delete codes, refresh tokens and grants that can't be used any more, and clients described by a document that
+/// nobody connected for a day or the time the application set. Scheduled daily by the package.
 #[command("oauth:prune")]
 pub async fn prune(console: &mut Console) -> laravel::Result<()> {
     let deleted = grant::prune().await?;

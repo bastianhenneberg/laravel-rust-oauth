@@ -621,6 +621,7 @@ mod tests {
             "https://app.example.com/mcp#x",
             "https://someone@app.example.com/mcp",
             "https://someone:secret@app.example.com/mcp",
+            "https://:secret@app.example.com/mcp",
             "https://evil.example.com/mcp",
             "app.example.com/mcp",
             "https://app.example.com/mcp\0",

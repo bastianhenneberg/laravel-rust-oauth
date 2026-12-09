@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-oauth"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."
@@ -37,10 +37,10 @@ ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 ui = ["laravel-rust/inertia"]
 
 [dependencies]
-laravel-rust = { version = "0.2.0", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
 # The tokens a client gets are API tokens of this package, bound to the resource it asked for: the MCP endpoint and
 # every other route that takes them check them as they check every token.
-laravel-rust-api-tokens = "0.4.0"
+laravel-rust-api-tokens = "0.5.0"
 # The framework logs through tracing (MIT) and brings it along: why a client's metadata document was refused.
 tracing = "0.1"
 # Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.
@@ -67,7 +67,7 @@ tokio = { version = "1", features = ["macros", "rt"] }
 # Already in the graph through reqwest, which the framework builds without a crypto provider and installs ring's in
 # the running application only.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-laravel-rust = { version = "0.2.0", default-features = false, features = [
+laravel-rust = { version = "0.3.0", default-features = false, features = [
     "database",
     "database-postgres",
     "database-mysql",
@@ -127,7 +127,8 @@ dbg_macro = "deny"
 print_stdout = "warn"
 print_stderr = "warn"
 
-# Laravel for Rust pulls several versions of some crates (e.g. through sqlx and axum); we can't unify them.
+# Laravel for Rust pulls several versions of some crates (e.g. through its database drivers and axum); we can't
+# unify them.
 multiple_crate_versions = "allow"
 # The guidelines allow it because structured `tracing` fields look like format arguments.
 literal_string_with_formatting_args = "allow"

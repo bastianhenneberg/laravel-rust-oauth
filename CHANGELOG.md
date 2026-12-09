@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.3.0 – Unreleased
+
+The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
+
+### Upgrading
+
+1. Upgrade the application to laravel-rust 0.3 first, as its `docs/upgrade.md` describes, and raise this dependency
+   to `0.3` in the same step: the earlier releases of this package need laravel-rust 0.2.
+2. Nothing changes in how you use the package. Its migrations take the framework's renamed `Transaction`
+   and run unchanged, under the names they had, so `laravel migrate` runs none of them again.
+
+### Changed
+
+- Requires laravel-rust 0.3 and laravel-rust-api-tokens 0.5, the release of the tokens for it.
+
+### Semver
+
+A minor release: the framework's types are part of the public API, and they are those of laravel-rust 0.3. Every
+function of the package and its signature stay.
+
 ## 0.2.2 – 2026-12-09
 
 ### Changed

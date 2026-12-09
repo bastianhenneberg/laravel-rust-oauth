@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // A client is known before it signs anyone in: registered by the application, with a secret when it acts for a
 // holder of its own (client credentials), or described by a metadata document at the URL that is its `client_id`.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_clients", |table| {
             table.id();

@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // Each use of a refresh token gives a new one and marks the old one rotated; a rotated one coming back means it was
 // copied, and its grant ends (OAuth 2.1 §4.3.1).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_refresh_tokens", |table| {
             table.id();

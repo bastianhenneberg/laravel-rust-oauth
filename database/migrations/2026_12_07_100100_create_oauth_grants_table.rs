@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // What a person allowed a client, once per consent: the scopes, the one resource, and the access token it holds now.
 // A grant's refresh tokens and its access token end with it.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_grants", |table| {
             table.id();

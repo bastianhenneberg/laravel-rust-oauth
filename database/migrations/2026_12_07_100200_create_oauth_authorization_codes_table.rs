@@ -1,8 +1,8 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 // A code lives a minute and is used once. It stays after its use until pruned, so that it coming back revokes the
 // grant it was exchanged for (RFC 9700 §4.2.4).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_authorization_codes", |table| {
             table.id();

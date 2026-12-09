@@ -31,7 +31,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 ## Requirements
 
 - Rust 1.99 or newer
-- `laravel-rust` 0.2 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
+- `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
 - `laravel-rust-api-tokens` 0.3, whose provider you register too: the package issues its tokens
 
 | Feature | Default | What it does |

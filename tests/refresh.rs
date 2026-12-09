@@ -103,6 +103,36 @@ async fn a_refresh_may_narrow_the_scopes_but_never_widen_them(app: Application) 
 }
 
 #[laravel::test(app = common::create)]
+async fn a_refresh_compares_the_resource_as_a_url(app: Application) -> laravel::Result<()> {
+    let (_, client, tokens) = connected(&app, "notes", &["notes"]).await?;
+    let with_resource = |refresh_token: &Value, resource: &'static str| {
+        let refresh_token = refresh_token.as_str().unwrap_or_default().to_owned();
+        let client_id = client.client_id.clone();
+        let app = &app;
+        async move {
+            token(
+                app,
+                &[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", &refresh_token),
+                    ("client_id", &client_id),
+                    ("resource", resource),
+                ],
+            )
+            .await
+        }
+    };
+
+    let elsewhere = with_resource(&tokens["refresh_token"], "http://localhost/other").await;
+    assert_eq!(elsewhere.json()["error"], "invalid_target");
+    let written_otherwise = with_resource(&tokens["refresh_token"], "HTTP://LOCALHOST:80/mcp/").await;
+    written_otherwise.assert_ok();
+    assert!(written_otherwise.json()["access_token"].is_string());
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn a_refresh_token_belongs_to_its_client(app: Application) -> laravel::Result<()> {
     let (_, _, first) = connected(&app, "notes", &["notes"]).await?;
     let other = Client::public("Other", ["http://localhost/callback"]).await?.client;

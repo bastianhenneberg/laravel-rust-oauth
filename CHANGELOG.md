@@ -16,15 +16,17 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
    `laravel migrate` runs none of them again.
 3. `REDIRECT_URI_INVALID` (`oauth_redirect_uri_invalid`) has new English: translate it again, as the README's table
    does in German.
+4. With `ui`, run `laravel oauth:ui` after raising the version: the consent page has new texts, and
+   `assert_ui_current` fails until its pages carry the new version.
 
 ### Added
 
 - The consent page tells a person sent the link by someone else to deny, and says that the name and description of a
   client with a document come from its host, unchecked. In German and English; run `laravel oauth:ui` after the update.
-- `GET /oauth/authorize` answers one client (an IPv6 one by its /64) 60 times an hour, and one person allows 10
-  requests an hour; past that, `429` with `Retry-After`. A script probing clients and redirect URIs, or making the
-  server fetch client documents, ran unlimited before, and a session someone else got hold of could connect agent
-  after agent.
+- `GET /oauth/authorize` answers one client (an IPv6 one by its /64) 60 times an hour, and one person sends the
+  consent form 10 times an hour, also where it comes back for a choice to fix; past that, `429` with `Retry-After`. A
+  script probing clients and redirect URIs, or making the server fetch client documents, ran unlimited before, and a
+  session someone else got hold of could connect agent after agent.
 
 ### Changed
 
@@ -36,7 +38,8 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
   `REDIRECT_URI_INVALID`, which says so now. A client registered before keeps its addresses.
 - The `resource` a client asks for is compared as a URL: the scheme and host in any case, the default port named or
   not, and a slash at the end of the path or none. `https://app.example.com/mcp/` no longer gets `invalid_target`
-  where the resource is `https://app.example.com/mcp`. One with a control character or a space still does.
+  where the resource is `https://app.example.com/mcp`. One with a control character or a space, a fragment, or a user
+  name or password (`https://someone@app.example.com/mcp`) still does.
 - Failed attempts at the token and revocation endpoints count an IPv6 client by its /64 instead of its single
   address: a provider hands each client a whole /64 (RFC 4291, RFC 6177), so a guesser could take a fresh address
   for every 30 attempts. IPv4 addresses count as before.

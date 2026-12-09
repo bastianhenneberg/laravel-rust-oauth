@@ -26,14 +26,14 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und jede Erneuerung fragt neu.
 - **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`), solange `may_use_tokens` seines Inhabers Ja sagt; sonst lautet die Antwort `unauthorized_client`.
 - **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso. Das gilt auch für ein neues Passwort, sobald deine Anwendung dabei die Tokens der Person widerruft (siehe [Ein neues Passwort](#ein-neues-passwort)).
-- **Gezähltes Raten.** Ein Client (ein IPv6-Client nach seinem /64) öffnet die Zustimmungsseite 60-mal in der Stunde und scheitert am Token- und Widerrufs-Endpunkt 30-mal in der Minute; eine Person stimmt 10 Anfragen in der Stunde zu. Darüber lautet die Antwort `429` mit `Retry-After`.
+- **Gezähltes Raten.** Ein Client (ein IPv6-Client nach seinem /64) öffnet die Zustimmungsseite 60-mal in der Stunde und scheitert am Token- und Widerrufs-Endpunkt 30-mal in der Minute; eine Person schickt das Zustimmungsformular 10-mal in der Stunde ab, ob es eine Anfrage erlaubt oder mit einer Auswahl zum Verbessern zurückkommt. Darüber lautet die Antwort `429` mit `Retry-After`.
 - **Geschütztes Abrufen.** Ein Beschreibungsdokument wird per HTTPS nur von öffentlichen Adressen geholt, ohne Weiterleitung und Proxy, höchstens 5 KiB in 5 Sekunden, und eine Stunde behalten.
 
 ## Voraussetzungen
 
 - Rust 1.99 oder neuer
 - `laravel-rust` 0.3 mit einem Datenbanktreiber und der Tabelle `features` (`laravel::feature::table!()`), getestet mit PostgreSQL
-- `laravel-rust-api-tokens` 0.3, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
+- `laravel-rust-api-tokens` 0.5, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
 
 | Feature | Standard | Was es tut |
 | --- | --- | --- |

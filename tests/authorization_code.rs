@@ -447,6 +447,26 @@ async fn a_code_works_once_with_its_verifier_redirect_uri_and_client_within_a_mi
 }
 
 #[laravel::test(app = common::create)]
+async fn the_consent_page_compares_the_resource_as_a_url(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let request = authorization(&client, "notes");
+    let written_otherwise = request.replace(
+        "resource=http%3A%2F%2Flocalhost%2Fmcp",
+        "resource=HTTP%3A%2F%2FLOCALHOST%3A80%2Fmcp%2F",
+    );
+    assert_ne!(written_otherwise, request);
+
+    let page = ask(&app, &ada, &written_otherwise).await;
+
+    page.assert_ok();
+    assert_eq!(page.json()["client"]["name"], "Agent");
+    assert!(page.json()["redirect_to"].is_null(), "{}", page.json());
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn the_resource_is_compared_as_a_url(app: Application) -> laravel::Result<()> {
     let client = agent().await?;
     let code = consent(&app, &User::named("Ada").await?, &client, "notes", &["notes"]).await;
@@ -522,6 +542,33 @@ async fn an_unknown_client_at_the_token_endpoint_is_refused_and_counted(app: App
     )
     .await
     .assert_status(429);
+
+    Ok(())
+}
+
+/// One IPv6 client: a provider hands it a whole /64, so the addresses in it count together, at the revocation endpoint
+/// as at the token endpoint.
+#[laravel::test(app = common::create)]
+async fn an_ipv6_client_at_the_revocation_endpoint_counts_by_its_64(app: Application) -> laravel::Result<()> {
+    let unknown = [("token", "oauth_rt_x"), ("client_id", "oauth_nobody")];
+    for host in 0..30 {
+        app.post("/oauth/revoke")
+            .form(unknown)
+            .with_ip([0x2001, 0xdb8, 0, 1, 0, 0, 0, host])
+            .await
+            .assert_status(401);
+    }
+
+    app.post("/oauth/revoke")
+        .form(unknown)
+        .with_ip([0x2001, 0xdb8, 0, 1, 0xffff, 0, 0, 1])
+        .await
+        .assert_status(429);
+    app.post("/oauth/revoke")
+        .form(unknown)
+        .with_ip([0x2001, 0xdb8, 0, 2, 0, 0, 0, 1])
+        .await
+        .assert_status(401);
 
     Ok(())
 }

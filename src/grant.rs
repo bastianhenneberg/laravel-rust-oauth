@@ -563,7 +563,8 @@ pub async fn prune() -> laravel::Result<u64> {
 }
 
 /// Whether the `resource` a client asks for (RFC 8707) is `own`, as URLs: the scheme and host in any case, the default
-/// port named or not, and the path with or without a slash at its end, as clients write it.
+/// port named or not, and the path with or without a slash at its end, as clients write it. One with a fragment or with
+/// a user name or password is never it.
 pub(crate) fn is_resource(asked: &str, own: &str) -> bool {
     fn compared(url: &Url) -> (&str, Option<&str>, Option<u16>, &str, Option<&str>) {
         let path = url.path().trim_end_matches('/');
@@ -588,7 +589,12 @@ pub(crate) fn is_resource(asked: &str, own: &str) -> bool {
         return false;
     }
     match (Url::parse(asked), Url::parse(own)) {
-        (Ok(asked), Ok(own)) => asked.fragment().is_none() && compared(&asked) == compared(&own),
+        (Ok(asked), Ok(own)) => {
+            asked.fragment().is_none()
+                && asked.username().is_empty()
+                && asked.password().is_none()
+                && compared(&asked) == compared(&own)
+        }
         _ => false,
     }
 }
@@ -613,6 +619,8 @@ mod tests {
             "https://app.example.com/mcp/tools",
             "https://app.example.com/mcp?x=1",
             "https://app.example.com/mcp#x",
+            "https://someone@app.example.com/mcp",
+            "https://someone:secret@app.example.com/mcp",
             "https://evil.example.com/mcp",
             "app.example.com/mcp",
             "https://app.example.com/mcp\0",

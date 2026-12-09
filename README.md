@@ -26,14 +26,14 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
 - **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`), as long as `may_use_tokens` of its holder says yes; otherwise the answer is `unauthorized_client`.
 - **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too. That includes a new password, once your application revokes the person's tokens on it (see [A new password](#a-new-password)).
-- **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and fails at the token and revocation endpoints 30 times a minute; one person allows 10 requests an hour. Past that the answer is `429` with `Retry-After`.
+- **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and fails at the token and revocation endpoints 30 times a minute; one person sends the consent form 10 times an hour, whether it allows a request or comes back for a choice to fix. Past that the answer is `429` with `Retry-After`.
 - **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour.
 
 ## Requirements
 
 - Rust 1.99 or newer
 - `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
-- `laravel-rust-api-tokens` 0.3, whose provider you register too: the package issues its tokens
+- `laravel-rust-api-tokens` 0.5, whose provider you register too: the package issues its tokens
 
 | Feature | Default | What it does |
 | --- | --- | --- |

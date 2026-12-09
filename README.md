@@ -26,6 +26,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
 - **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`), as long as `may_use_tokens` of its holder says yes; otherwise the answer is `unauthorized_client`.
 - **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too.
+- **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and fails at the token and revocation endpoints 30 times a minute; one person allows 10 requests an hour. Past that the answer is `429` with `Retry-After`.
 - **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour.
 
 ## Requirements

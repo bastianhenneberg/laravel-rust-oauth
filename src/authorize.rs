@@ -17,8 +17,10 @@ use laravel::http::header::{CACHE_CONTROL, X_FRAME_OPTIONS};
 #[cfg(feature = "ui")]
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
+use laravel_rust_support::ClientKey;
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};
@@ -40,6 +42,14 @@ const WAITS_MINUTES: i64 = 30;
 
 /// How many requests wait at once: another site opening the page again and again replaces the oldest.
 const MOST_WAITING: usize = 10;
+
+/// How often one client (an IPv6 one by its /64) may open the consent page: a person connects an agent now and then,
+/// a script that probes clients and redirect URIs or fetches client documents asks far more often.
+const PAGES_PER_HOUR: u32 = 60;
+
+/// How often one person may allow a request: each approval issues a code, and a session someone else got hold of
+/// connects no more than a few agents.
+const APPROVALS_PER_HOUR: u32 = 10;
 
 /// A request the person hasn't answered yet, as the session keeps it between the page and the answer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +118,8 @@ pub(crate) enum Untrusted {
 
 /// `GET /oauth/authorize`: checks the client's request and asks the signed-in person.
 pub async fn show(session: Session, request: Request) -> laravel::Result<Response> {
+    let client = ClientKey::from(request.ip());
+    rate_limit::attempt(&format!("oauth:authorize:{client}"), Limit::per_hour(PAGES_PER_HOUR)).await??;
     let settings = laravel::resolve::<Settings>().await?;
     let Some(query) = parameters(request.uri().query().unwrap_or_default()) else {
         return Ok(untrusted(&request, Untrusted::Malformed));
@@ -238,6 +250,8 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
     {
         return Ok(untrusted(&request, Untrusted::Expired));
     }
+    let approvals = format!("oauth:approve:{}:{}", person.holder.kind, person.holder.id);
+    rate_limit::attempt(&approvals, Limit::per_hour(APPROVALS_PER_HOUR)).await??;
     let Some(client) = Client::query().find(pending.client).await? else {
         return Ok(untrusted(&request, Untrusted::UnknownClient));
     };

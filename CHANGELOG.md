@@ -21,6 +21,10 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
 
 - The consent page tells a person sent the link by someone else to deny, and says that the name and description of a
   client with a document come from its host, unchecked. In German and English; run `laravel oauth:ui` after the update.
+- `GET /oauth/authorize` answers one client (an IPv6 one by its /64) 60 times an hour, and one person allows 10
+  requests an hour; past that, `429` with `Retry-After`. A script probing clients and redirect URIs, or making the
+  server fetch client documents, ran unlimited before, and a session someone else got hold of could connect agent
+  after agent.
 
 ### Changed
 

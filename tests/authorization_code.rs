@@ -580,3 +580,51 @@ async fn the_token_endpoint_takes_a_form_with_each_parameter_once(app: Applicati
 
     Ok(())
 }
+
+#[laravel::test(app = common::create)]
+async fn one_client_opens_the_consent_page_sixty_times_an_hour(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let query = authorization(&client, "notes");
+    // The budget refills as time goes by: a slow run would get a page back before the last one.
+    app.freeze_second();
+    let open = |ip: [u16; 8]| {
+        app.get(format!("/oauth/authorize?{query}"))
+            .acting_as(&ada)
+            .with_ip(ip)
+            .header("accept", "application/json")
+    };
+
+    for host in 0..60 {
+        open([0x2001, 0xdb8, 0, 1, 0, 0, 0, host]).await.assert_ok();
+    }
+    let held = open([0x2001, 0xdb8, 0, 1, 0xffff, 0, 0, 1]).await;
+    held.assert_status(429);
+    assert!(held.header("retry-after").is_some());
+    open([0x2001, 0xdb8, 0, 2, 0, 0, 0, 1]).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn one_person_allows_ten_requests_an_hour(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let grace = User::named("Grace").await?;
+    let client = agent().await?;
+    // The budget refills as time goes by: a slow run would get an approval back before the last one.
+    app.freeze_second();
+    for _ in 0..10 {
+        consent(&app, &ada, &client, "notes", &["notes"]).await;
+    }
+
+    let page = ask(&app, &ada, &authorization(&client, "notes")).await;
+    app.post("/oauth/authorize")
+        .acting_as(&ada)
+        .with_cookies_from(&page)
+        .json(json!({ "authorization": page.json()["authorization"], "scopes": ["notes"] }))
+        .await
+        .assert_status(429);
+    consent(&app, &grace, &client, "notes", &["notes"]).await;
+
+    Ok(())
+}

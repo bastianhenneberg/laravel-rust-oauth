@@ -48,6 +48,10 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
   in the way, instead of failing with "Not a directory"; a page reached through a symbolic link counts as outdated
   in `assert_ui_current`, as the command won't write through it.
 
+### Documentation
+
+- A new password disconnects the agents once the application revokes the person's tokens on it: a section says how.
+
 ### Semver
 
 A minor release: the framework's types are part of the public API, and they are those of laravel-rust 0.3. Every

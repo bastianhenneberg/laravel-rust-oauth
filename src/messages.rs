@@ -28,9 +28,9 @@ messages! {
     /// The error under `redirect_uris` for a public client without any. Translate it by this text.
     REDIRECT_URIS_REQUIRED as "oauth_redirect_uris_required" = "A public client needs at least one redirect URI.";
     /// The error under `redirect_uris` for one that isn't an HTTPS address or an HTTP address on a loopback host, or
-    /// has a fragment. Translate it by this text.
+    /// has a fragment or a parameter the answer brings, such as `code`. Translate it by this text.
     REDIRECT_URI_INVALID as "oauth_redirect_uri_invalid" =
-        "Redirect URIs must be HTTPS addresses, or HTTP addresses on localhost, without a fragment.";
+        "Redirect URIs must be HTTPS addresses, or HTTP addresses on localhost, without a fragment or parameters such as code or state.";
     /// The error under `scopes` when a person allows a client nothing. Translate it by this text.
     SCOPES_REQUIRED as "oauth_scopes_required" = "Choose at least one permission.";
     /// The error under `scopes` when a person has as many connected agents as allowed. Translate it by this text.

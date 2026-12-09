@@ -117,7 +117,7 @@ async fn exchange(request: &Request) -> laravel::Result<Result<grant::Tokens, OA
         Err(error) => return Ok(Err(error)),
     };
     let resource = form.get("resource");
-    if resource.is_some_and(|resource| resource != (settings.resource)()) {
+    if resource.is_some_and(|resource| !grant::is_resource(resource, &(settings.resource)())) {
         return Ok(Err(OAuthError::InvalidTarget));
     }
 

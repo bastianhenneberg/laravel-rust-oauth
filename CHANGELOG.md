@@ -12,12 +12,20 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
 
 1. Upgrade the application to laravel-rust 0.3 first, as its `docs/upgrade.md` describes, and raise this dependency
    to `0.3` in the same step: the earlier releases of this package need laravel-rust 0.2.
-2. Nothing changes in how you use the package. Its migrations take the framework's renamed `Transaction`
-   and run unchanged, under the names they had, so `laravel migrate` runs none of them again.
+2. Its migrations take the framework's renamed `Transaction` and run unchanged, under the names they had, so
+   `laravel migrate` runs none of them again.
+3. `REDIRECT_URI_INVALID` (`oauth_redirect_uri_invalid`) has new English: translate it again, as the README's table
+   does in German.
 
 ### Changed
 
 - Requires laravel-rust 0.3 and laravel-rust-api-tokens 0.5, the release of the tokens for it.
+- A redirect URI may not hold a parameter the answer brings: `code`, `state`, `iss`, `error`, `error_description` or
+  `error_uri` (RFC 6749 §4.1.2, RFC 9207). Registering one, by hand or in a client's document, fails with
+  `REDIRECT_URI_INVALID`, which says so now. A client registered before keeps its addresses.
+- The `resource` a client asks for is compared as a URL: the scheme and host in any case, the default port named or
+  not, and a slash at the end of the path or none. `https://app.example.com/mcp/` no longer gets `invalid_target`
+  where the resource is `https://app.example.com/mcp`. One with a control character or a space still does.
 
 ### Semver
 

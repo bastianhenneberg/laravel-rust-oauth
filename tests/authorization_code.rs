@@ -447,6 +447,30 @@ async fn a_code_works_once_with_its_verifier_redirect_uri_and_client_within_a_mi
 }
 
 #[laravel::test(app = common::create)]
+async fn the_resource_is_compared_as_a_url(app: Application) -> laravel::Result<()> {
+    let client = agent().await?;
+    let code = consent(&app, &User::named("Ada").await?, &client, "notes", &["notes"]).await;
+
+    let answer = token(
+        &app,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", VERIFIER),
+            ("client_id", client.client_id.as_str()),
+            ("resource", "HTTP://LOCALHOST:80/mcp/"),
+        ],
+    )
+    .await;
+
+    answer.assert_ok();
+    assert_eq!(Grant::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
 async fn a_code_that_comes_back_ends_what_it_gave(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;
     let client = agent().await?;

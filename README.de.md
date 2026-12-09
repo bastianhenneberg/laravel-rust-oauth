@@ -150,7 +150,7 @@ Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; üb
 | --- | --- |
 | `oauth_client_name_invalid` | Wähle einen Namen mit höchstens 100 sichtbaren Zeichen. |
 | `oauth_redirect_uris_required` | Ein öffentlicher Client braucht mindestens eine Weiterleitungsadresse. |
-| `oauth_redirect_uri_invalid` | Weiterleitungsadressen müssen HTTPS-Adressen sein oder HTTP-Adressen auf localhost, ohne Fragment. |
+| `oauth_redirect_uri_invalid` | Weiterleitungsadressen müssen HTTPS-Adressen sein oder HTTP-Adressen auf localhost, ohne Fragment und ohne Parameter wie code oder state. |
 | `oauth_scopes_required` | Wähle mindestens ein Recht. |
 | `oauth_too_many_grants` | Du hast so viele Agenten verbunden wie erlaubt. Trenne zuerst einen. |
 

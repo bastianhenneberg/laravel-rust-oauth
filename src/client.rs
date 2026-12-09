@@ -331,8 +331,12 @@ fn is_invisible(character: char) -> bool {
     )
 }
 
+/// The parameters the server adds to a redirect URI when it answers (RFC 6749 §4.1.2, RFC 9207): one already in the
+/// registered URI would be answered twice, and the client might read the one it registered.
+const ANSWERED: [&str; 6] = ["code", "state", "iss", "error", "error_description", "error_uri"];
+
 /// Whether `uri` may be a redirect URI (OAuth 2.1 §2.3.1, MCP): absolute, HTTPS or HTTP on a loopback host, without
-/// a fragment or user information.
+/// a fragment, user information or a parameter of the answer.
 pub(crate) fn is_redirect_uri(uri: &str) -> bool {
     let Ok(url) = reqwest::Url::parse(uri) else {
         return false;
@@ -343,7 +347,14 @@ pub(crate) fn is_redirect_uri(uri: &str) -> bool {
         _ => false,
     };
 
-    secure && url.fragment().is_none() && url.username().is_empty() && url.password().is_none() && url.as_str() == uri
+    let answered = url.query_pairs().any(|(name, _)| ANSWERED.contains(&name.as_ref()));
+
+    secure
+        && !answered
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.as_str() == uri
 }
 
 fn is_loopback(url: &reqwest::Url) -> bool {
@@ -370,7 +381,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn redirect_uris_are_https_or_loopback_without_fragment() {
+    fn redirect_uris_are_https_or_loopback_without_fragment_or_answer() {
         for uri in [
             "https://app.example.com/callback",
             "http://localhost:33418/callback",
@@ -389,6 +400,10 @@ mod tests {
             "HTTPS://example.com/callback",
             "https://example.com",
             "http://localhost.evil.com/callback",
+            "https://example.com/callback?code=1",
+            "https://example.com/callback?client=1&state=x",
+            "https://example.com/callback?iss",
+            "https://example.com/callback?error_description=x",
         ] {
             assert!(!is_redirect_uri(uri), "{uri}");
         }

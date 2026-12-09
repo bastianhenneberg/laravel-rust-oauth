@@ -4,6 +4,7 @@
 use std::fmt;
 
 use laravel::db::{self, Json};
+use laravel::http::client::reqwest::Url;
 use laravel::model::{create, model, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -182,7 +183,10 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
         {
             return Ok(Err(OAuthError::InvalidGrant));
         }
-        if asked.resource.is_some_and(|resource| resource != code.resource) {
+        if asked
+            .resource
+            .is_some_and(|resource| !is_resource(resource, &code.resource))
+        {
             return Ok(Err(OAuthError::InvalidTarget));
         }
 
@@ -300,7 +304,10 @@ pub(crate) async fn refresh(client: &Client, asked: Refresh<'_>) -> Answer {
         if presented.expires_at.is_past() || grant.expires_at.is_past() {
             return Ok(Err(OAuthError::InvalidGrant));
         }
-        if asked.resource.is_some_and(|resource| resource != grant.resource) {
+        if asked
+            .resource
+            .is_some_and(|resource| !is_resource(resource, &grant.resource))
+        {
             return Ok(Err(OAuthError::InvalidTarget));
         }
         let granted = scope::from_names(&grant.scopes.0, &settings);
@@ -553,4 +560,66 @@ pub async fn prune() -> laravel::Result<u64> {
         .await?;
 
     Ok(codes + refresh_tokens + grants + documents)
+}
+
+/// Whether the `resource` a client asks for (RFC 8707) is `own`, as URLs: the scheme and host in any case, the default
+/// port named or not, and the path with or without a slash at its end, as clients write it.
+pub(crate) fn is_resource(asked: &str, own: &str) -> bool {
+    fn compared(url: &Url) -> (&str, Option<&str>, Option<u16>, &str, Option<&str>) {
+        let path = url.path().trim_end_matches('/');
+        (
+            url.scheme(),
+            url.host_str(),
+            url.port_or_known_default(),
+            path,
+            url.query(),
+        )
+    }
+
+    if asked == own {
+        return true;
+    }
+    // A URL parser drops control characters at the ends and tabs and line breaks inside, which a resource doesn't
+    // hold...
+    if asked
+        .chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return false;
+    }
+    match (Url::parse(asked), Url::parse(own)) {
+        (Ok(asked), Ok(own)) => asked.fragment().is_none() && compared(&asked) == compared(&own),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_resource_is_compared_as_a_url() {
+        let own = "https://app.example.com/mcp";
+        for asked in [
+            own,
+            "https://app.example.com/mcp/",
+            "HTTPS://App.Example.com/mcp",
+            "https://app.example.com:443/mcp",
+        ] {
+            assert!(super::is_resource(asked, own), "{asked}");
+        }
+        for asked in [
+            "http://app.example.com/mcp",
+            "https://app.example.com:8443/mcp",
+            "https://app.example.com/MCP",
+            "https://app.example.com/mcp/tools",
+            "https://app.example.com/mcp?x=1",
+            "https://app.example.com/mcp#x",
+            "https://evil.example.com/mcp",
+            "app.example.com/mcp",
+            "https://app.example.com/mcp\0",
+            " https://app.example.com/mcp",
+            "https://app.example.com/m\tcp",
+        ] {
+            assert!(!super::is_resource(asked, own), "{asked}");
+        }
+    }
 }

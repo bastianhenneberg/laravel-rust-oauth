@@ -154,7 +154,10 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
         return refuse(OAuthError::InvalidRequest("The code_challenge_method must be S256."));
     }
     let resource = (settings.resource)();
-    if query.get("resource").is_some_and(|asked| *asked != resource) {
+    if query
+        .get("resource")
+        .is_some_and(|asked| !grant::is_resource(asked, &resource))
+    {
         return refuse(OAuthError::InvalidTarget);
     }
     let scopes = match query.get("scope") {

@@ -155,6 +155,7 @@ The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; overr
 - **No step-up.** An agent that needs a scope it wasn't given asks the person again; `insufficient_scope` isn't answered yet.
 - **The agents' limit holds per request, not under a lock.** Codes of one person exchanged in the very same moment can each pass the count, so a person may end up one or two agents over it.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person starts the sign-in again.
+- **The switch holds `true` or `false`.** The framework counts any other value stored for `oauth` in the `features` table as on, and replaces one that isn't JSON with the default, on. Change the switch only through the package or `laravel::feature`, never by hand in the table.
 
 ## Developing
 

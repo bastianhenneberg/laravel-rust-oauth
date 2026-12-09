@@ -66,6 +66,7 @@ export default function Show({ consent }: { consent: Consent }) {
                             : t('oauth.authorize.registered')}
                     </p>
                     <p>{t('oauth.authorize.goes_back', { host: consent.redirect_host })}</p>
+                    <p>{t('oauth.authorize.sent_link')}</p>
                 </div>
 
                 {consent.redirects_to_this_device && (

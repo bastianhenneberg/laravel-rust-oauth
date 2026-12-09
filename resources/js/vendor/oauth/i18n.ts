@@ -10,9 +10,12 @@ const en = {
     ...toasts.en,
     'oauth.authorize.title': 'Connect :client?',
     'oauth.authorize.description': ':client wants to work in :app in your name.',
-    'oauth.authorize.published_by': 'Its description is published by :host.',
+    'oauth.authorize.published_by':
+        'Its name and description come from :host, and this application doesn’t check them.',
     'oauth.authorize.registered': 'It is registered in this application.',
     'oauth.authorize.goes_back': 'After your answer, your browser goes back to :host.',
+    'oauth.authorize.sent_link':
+        'Did someone send you this link? Then deny: whoever started it would work in your name.',
     'oauth.authorize.this_device':
         'The agent runs on your own device. Only continue if you started it yourself just now.',
     'oauth.authorize.scopes': 'What it may do',
@@ -53,9 +56,11 @@ const de: Record<MessageKey, string> = {
     ...toasts.de,
     'oauth.authorize.title': ':client verbinden?',
     'oauth.authorize.description': ':client möchte in deinem Namen in :app arbeiten.',
-    'oauth.authorize.published_by': 'Seine Beschreibung veröffentlicht :host.',
+    'oauth.authorize.published_by': 'Name und Beschreibung stammen von :host, und diese Anwendung prüft sie nicht.',
     'oauth.authorize.registered': 'Es ist in dieser Anwendung eingetragen.',
     'oauth.authorize.goes_back': 'Nach deiner Antwort kehrt dein Browser zu :host zurück.',
+    'oauth.authorize.sent_link':
+        'Hat dir jemand diesen Link geschickt? Dann lehne ab: Wer ihn gestartet hat, würde in deinem Namen arbeiten.',
     'oauth.authorize.this_device':
         'Der Agent läuft auf deinem eigenen Gerät. Fahre nur fort, wenn du ihn gerade selbst gestartet hast.',
     'oauth.authorize.scopes': 'Was er darf',

@@ -42,13 +42,14 @@ describe.each(['de', 'en'])('consent page (%s)', (locale) => {
         return userEvent.setup();
     }
 
-    it('says who asks, where the browser goes and warns for an agent on this device', () => {
+    it('says who asks, where the browser goes, to deny a link sent, and warns for an agent on this device', () => {
         renderPage();
 
         expect(screen.getByRole('heading', { name: t('authorize.title', { client: 'Claude Code' }) })).toBeTruthy();
         expect(screen.getByText(t('authorize.description', { client: 'Claude Code', app: 'Acme' }))).toBeTruthy();
         expect(screen.getByText(t('authorize.registered'))).toBeTruthy();
         expect(screen.getByText(t('authorize.goes_back', { host: 'localhost' }))).toBeTruthy();
+        expect(screen.getByText(t('authorize.sent_link'))).toBeTruthy();
         expect(screen.getByRole('alert').textContent).toBe(t('authorize.this_device'));
     });
 

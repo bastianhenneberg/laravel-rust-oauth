@@ -17,6 +17,11 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
 3. `REDIRECT_URI_INVALID` (`oauth_redirect_uri_invalid`) has new English: translate it again, as the README's table
    does in German.
 
+### Added
+
+- The consent page tells a person sent the link by someone else to deny, and says that the name and description of a
+  client with a document come from its host, unchecked. In German and English; run `laravel oauth:ui` after the update.
+
 ### Changed
 
 - Requires laravel-rust 0.3 and laravel-rust-api-tokens 0.5, the release of the tokens for it.

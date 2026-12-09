@@ -158,8 +158,13 @@ impl Client {
             .is_some_and(|acting| Holder::of(holder).is_ok_and(|holder| holder == acting))
     }
 
-    /// The client `client_id` names, registered or already seen.
+    /// The client `client_id` names, registered or already seen. A `client_id` is printable ASCII (RFC 6749 Appendix
+    /// A.1): one with any other character names no client, and never reaches the database, which refuses a NUL.
     pub(crate) async fn named(client_id: &str) -> laravel::Result<Option<Self>> {
+        if !client_id.bytes().all(|byte| matches!(byte, b' '..=b'~')) {
+            return Ok(None);
+        }
+
         Client::query().filter(Client::client_id.eq(client_id)).first().await
     }
 

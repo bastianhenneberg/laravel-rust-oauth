@@ -57,12 +57,12 @@ async fn codes_tokens_and_their_parameters_with_a_control_character_are_refused_
     let client = agent().await?;
     let code = consent(&app, &User::named("Ada").await?, &client, "notes", &["notes"]).await;
 
-    for (name, value) in [
-        ("code", "a\0b"),
-        ("redirect_uri", "http://localhost:4567/call\0back"),
-        ("code_verifier", "a\0b"),
-        ("resource", "http://localhost/mcp\0"),
-        ("grant_type", "authorization_code\0"),
+    for (name, value, error) in [
+        ("code", "a\0b", "invalid_grant"),
+        ("redirect_uri", "http://localhost:4567/call\0back", "invalid_grant"),
+        ("code_verifier", "a\0b", "invalid_grant"),
+        ("resource", "http://localhost/mcp\0", "invalid_target"),
+        ("grant_type", "authorization_code\0", "unsupported_grant_type"),
     ] {
         let mut form = vec![
             ("grant_type", "authorization_code"),
@@ -79,23 +79,25 @@ async fn codes_tokens_and_their_parameters_with_a_control_character_are_refused_
         }
         let asked = token(&app, &form).await;
         asked.assert_status(400);
-        assert!(asked.json()["error"].is_string(), "{name}");
+        assert_eq!(asked.json()["error"], error, "{name}");
     }
 
     let tokens = exchange(&app, &client, &code).await;
     tokens.assert_ok();
-    for (name, value) in [("refresh_token", "a\0b"), ("scope", "notes\0")] {
-        let refresh_token = tokens.json()["refresh_token"].as_str().unwrap_or_default().to_owned();
+    let refresh_token = tokens.json()["refresh_token"].as_str().unwrap_or_default().to_owned();
+    for (refresh_token, scope, error) in [
+        ("a\0b", None, "invalid_grant"),
+        (refresh_token.as_str(), Some("notes\0"), "invalid_scope"),
+    ] {
         let mut form = vec![
             ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token.as_str()),
+            ("refresh_token", refresh_token),
             ("client_id", client.client_id.as_str()),
         ];
-        form.push((name, value));
-        form.dedup_by_key(|parameter| parameter.0);
+        form.extend(scope.map(|scope| ("scope", scope)));
         let asked = token(&app, &form).await;
         asked.assert_status(400);
-        assert!(asked.json()["error"].is_string(), "{name}");
+        assert_eq!(asked.json()["error"], error, "{refresh_token:?} {scope:?}");
     }
 
     app.post("/oauth/revoke")

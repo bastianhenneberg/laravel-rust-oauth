@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use laravel::prelude::*;
+pub(crate) use laravel_rust_api_tokens::SecretHash;
 
 /// How many random letters and digits a secret has after its prefix: about 256 bits.
 const RANDOM_LENGTH: usize = 43;
@@ -23,28 +23,6 @@ impl PlainSecret {
 impl fmt::Debug for PlainSecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("PlainSecret([redacted])")
-    }
-}
-
-/// The stored SHA-256 of a secret, in lowercase hex. Its debug output is `SecretHash([redacted])`.
-#[derive(Clone, PartialEq, Eq, Newtype)]
-pub struct SecretHash(String);
-
-impl fmt::Debug for SecretHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SecretHash([redacted])")
-    }
-}
-
-impl SecretHash {
-    /// The hash of `secret`, as it is stored and looked up.
-    pub(crate) fn of(secret: &str) -> Self {
-        Self(laravel_rust_support::sha256_hex(secret))
-    }
-
-    /// Whether `secret` is the one hashed here. How long the answer takes doesn't tell how much of a guess was right.
-    pub(crate) fn matches(&self, secret: &str) -> bool {
-        laravel_rust_support::same_hash(&self.0, &Self::of(secret).0)
     }
 }
 
@@ -69,10 +47,6 @@ mod tests {
         assert_eq!(plain.expose().len(), "oauth_test_".len() + RANDOM_LENGTH);
         assert!(hash.matches(plain.expose()));
         assert!(!hash.matches("oauth_test_guess"));
-        assert_eq!(
-            SecretHash::of("abc").0,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
         assert_eq!(format!("{plain:?}"), "PlainSecret([redacted])");
         assert_eq!(format!("{hash:?}"), "SecretHash([redacted])");
     }

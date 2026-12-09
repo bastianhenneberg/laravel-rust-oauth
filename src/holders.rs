@@ -5,26 +5,10 @@ use std::pin::Pin;
 
 use laravel::auth::Authenticatable;
 use laravel::prelude::*;
-use laravel_rust_api_tokens::{Ability, HasApiTokens, NewAccessToken, stored_holder_id};
+pub(crate) use laravel_rust_api_tokens::Holder;
+use laravel_rust_api_tokens::{Ability, HasApiTokens, NewAccessToken};
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>>;
-
-/// A holder as a grant or a client stores it: its kind and key.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Holder {
-    pub(crate) kind: String,
-    pub(crate) id: i64,
-}
-
-impl Holder {
-    /// `holder` as it is stored: a person and a service account with the same key are two holders.
-    pub(crate) fn of<H: HasApiTokens>(holder: &H) -> laravel::Result<Self> {
-        Ok(Self {
-            kind: holder.holder_kind().to_owned(),
-            id: stored_holder_id(holder)?,
-        })
-    }
-}
 
 /// The person signed in to the browser, who consents, with the scopes they may give.
 #[derive(Debug, Clone)]

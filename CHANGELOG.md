@@ -28,6 +28,8 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
 
 ### Changed
 
+- A grant's holder and the stored hash of a code, refresh token or client secret are the API tokens' `Holder` and
+  `SecretHash`, so the packages built on tokens share one of each. Nothing changes in what is stored or how.
 - Requires laravel-rust 0.3 and laravel-rust-api-tokens 0.5, the release of the tokens for it.
 - A redirect URI may not hold a parameter the answer brings: `code`, `state`, `iss`, `error`, `error_description` or
   `error_uri` (RFC 6749 §4.1.2, RFC 9207). Registering one, by hand or in a client's document, fails with

@@ -14,6 +14,7 @@ use laravel::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, PRAGMA};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel_rust_api_tokens::ApiToken;
+use laravel_rust_support::ClientKey;
 use serde::Serialize;
 
 use crate::client::{Client, ClientKind};
@@ -86,7 +87,7 @@ pub async fn metadata() -> laravel::Result<Response> {
 
 /// `POST /oauth/token`: tokens for a code, a refresh token or, for a confidential client, its own credentials.
 pub async fn token(request: Request) -> laravel::Result<Response> {
-    let failures = format!("oauth:{}", request.ip());
+    let failures = format!("oauth:{}", ClientKey::from(request.ip()));
     let limit = Limit::per_minute(FAILED_ATTEMPTS);
     rate_limit::check(&failures, limit).await??;
 
@@ -173,7 +174,7 @@ async fn exchange(request: &Request) -> laravel::Result<Result<grant::Tokens, OA
 ///
 /// The answer is `200` whether there was anything to end or not, so it tells nothing about tokens that aren't the client's.
 pub async fn revoke(request: Request) -> laravel::Result<Response> {
-    let failures = format!("oauth:{}", request.ip());
+    let failures = format!("oauth:{}", ClientKey::from(request.ip()));
     let limit = Limit::per_minute(FAILED_ATTEMPTS);
     rate_limit::check(&failures, limit).await??;
 

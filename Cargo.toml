@@ -46,14 +46,17 @@ tracing = "0.1"
 # Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# RustCrypto's sha2 (MIT/Apache-2.0) and dalek's subtle (BSD-3-Clause), as for the API tokens: codes, refresh tokens
-# and client secrets are stored as SHA-256 and compared in constant time; PKCE's S256 is SHA-256 too (RFC 7636).
+# What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't bring):
+# codes, refresh tokens and client secrets stored as SHA-256 in hex and compared in constant time, as for the API
+# tokens; a guessing IPv6 client counted by its /64; and `laravel oauth:ui` with `assert_ui_current`.
+laravel-rust-support = "0.1"
+# RustCrypto's sha2 (MIT/Apache-2.0) and dalek's subtle (BSD-3-Clause): PKCE's S256 is SHA-256 in BASE64URL
+# (RFC 7636 §4.6), compared in constant time.
 sha2 = "0.11"
 subtle = "2.6"
-# Come with the framework already: hex writes the stored SHA-256, base64 (MIT/Apache-2.0) the BASE64URL of PKCE's
-# challenge (RFC 7636 §4.2), servo's form_urlencoded (MIT/Apache-2.0) reads the token endpoint's form and writes the
-# query of a redirect back to the client.
-hex = "0.4"
+# Come with the framework already: base64 (MIT/Apache-2.0) writes the BASE64URL of PKCE's challenge (RFC 7636 §4.2),
+# servo's form_urlencoded (MIT/Apache-2.0) reads the token endpoint's form and writes the query of a redirect back to
+# the client.
 base64 = "0.22"
 form_urlencoded = "1.2"
 # Come with the framework already (MIT): tokio resolves a client's host so that its metadata document is fetched

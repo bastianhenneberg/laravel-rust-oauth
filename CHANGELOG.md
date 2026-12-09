@@ -31,6 +31,16 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
 - The `resource` a client asks for is compared as a URL: the scheme and host in any case, the default port named or
   not, and a slash at the end of the path or none. `https://app.example.com/mcp/` no longer gets `invalid_target`
   where the resource is `https://app.example.com/mcp`. One with a control character or a space still does.
+- Failed attempts at the token and revocation endpoints count an IPv6 client by its /64 instead of its single
+  address: a provider hands each client a whole /64 (RFC 4291, RFC 6177), so a guesser could take a fresh address
+  for every 30 attempts. IPv4 addresses count as before.
+- The stored SHA-256 of codes, refresh tokens and client secrets, its constant-time comparison, and `laravel oauth:ui`
+  with `assert_ui_current` come from `laravel-rust-support`, which all Laravel for Rust packages share; `hex` is no
+  longer a direct dependency. Nothing changes in how secrets are stored: existing grants and clients keep working.
+- The page command keeps its messages. Where it differs: a file it can't write, read or remove is an error line and
+  exit code 1, as a missing component is, instead of failing the command; a file where it needs a folder is named as
+  in the way, instead of failing with "Not a directory"; a page reached through a symbolic link counts as outdated
+  in `assert_ui_current`, as the command won't write through it.
 
 ### Semver
 

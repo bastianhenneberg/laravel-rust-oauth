@@ -4,8 +4,6 @@
 use std::fmt;
 
 use laravel::prelude::*;
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 /// How many random letters and digits a secret has after its prefix: about 256 bits.
 const RANDOM_LENGTH: usize = 43;
@@ -41,12 +39,12 @@ impl fmt::Debug for SecretHash {
 impl SecretHash {
     /// The hash of `secret`, as it is stored and looked up.
     pub(crate) fn of(secret: &str) -> Self {
-        Self(hex::encode(Sha256::digest(secret)))
+        Self(laravel_rust_support::sha256_hex(secret))
     }
 
     /// Whether `secret` is the one hashed here. How long the answer takes doesn't tell how much of a guess was right.
     pub(crate) fn matches(&self, secret: &str) -> bool {
-        self.0.as_bytes().ct_eq(Self::of(secret).0.as_bytes()).into()
+        laravel_rust_support::same_hash(&self.0, &Self::of(secret).0)
     }
 }
 

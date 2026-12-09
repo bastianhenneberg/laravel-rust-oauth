@@ -526,6 +526,36 @@ async fn an_unknown_client_at_the_token_endpoint_is_refused_and_counted(app: App
     Ok(())
 }
 
+/// One IPv6 client: a provider hands it a whole /64, so the addresses in it count together.
+#[laravel::test(app = common::create)]
+async fn an_ipv6_client_at_the_token_endpoint_counts_by_its_64(app: Application) -> laravel::Result<()> {
+    let unknown = [
+        ("grant_type", "authorization_code"),
+        ("code", "x"),
+        ("client_id", "oauth_nobody"),
+    ];
+    for host in 0..30 {
+        app.post("/oauth/token")
+            .form(unknown)
+            .with_ip([0x2001, 0xdb8, 0, 1, 0, 0, 0, host])
+            .await
+            .assert_status(401);
+    }
+
+    app.post("/oauth/token")
+        .form(unknown)
+        .with_ip([0x2001, 0xdb8, 0, 1, 0xffff, 0, 0, 1])
+        .await
+        .assert_status(429);
+    app.post("/oauth/token")
+        .form(unknown)
+        .with_ip([0x2001, 0xdb8, 0, 2, 0, 0, 0, 1])
+        .await
+        .assert_status(401);
+
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 async fn the_token_endpoint_takes_a_form_with_each_parameter_once(app: Application) -> laravel::Result<()> {
     let client = agent().await?;

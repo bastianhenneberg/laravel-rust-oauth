@@ -25,7 +25,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Codes and refresh tokens work once.** A code lives a minute. A refresh token is replaced with every use, lives 30 days unused, and a grant ends after 90 days. A code or refresh token that comes back ends everything it gave (RFC 9700).
 - **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
 - **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`), as long as `may_use_tokens` of its holder says yes; otherwise the answer is `unauthorized_client`.
-- **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too.
+- **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too. That includes a new password, once your application revokes the person's tokens on it (see [A new password](#a-new-password)).
 - **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and fails at the token and revocation endpoints 30 times a minute; one person allows 10 requests an hour. Past that the answer is `429` with `Retry-After`.
 - **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour.
 
@@ -135,6 +135,10 @@ fn the_pages_of_the_packages_are_current() {
 ## Events
 
 `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token.
+
+## A new password
+
+The package doesn't hear of password changes. A grant ends when its access token is revoked, so revoke the person's tokens when the password changes, and every agent they connected is disconnected with them. With `laravel-rust-authentication`, that is a listener for its `PasswordChanged` that calls `user.revoke_tokens()`; the README of [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens) has it in full.
 
 ## Deleting a holder
 

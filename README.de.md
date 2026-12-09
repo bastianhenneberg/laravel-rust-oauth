@@ -25,7 +25,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Codes und Refresh-Tokens gelten einmal.** Ein Code lebt eine Minute. Ein Refresh-Token wird bei jeder Nutzung ersetzt, lebt 30 Tage unbenutzt, und eine Freigabe endet nach 90 Tagen. Kommt ein Code oder Refresh-Token wieder, endet alles, was er gab (RFC 9700).
 - **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und jede Erneuerung fragt neu.
 - **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`), solange `may_use_tokens` seines Inhabers Ja sagt; sonst lautet die Antwort `unauthorized_client`.
-- **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso.
+- **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso. Das gilt auch für ein neues Passwort, sobald deine Anwendung dabei die Tokens der Person widerruft (siehe [Ein neues Passwort](#ein-neues-passwort)).
 - **Gezähltes Raten.** Ein Client (ein IPv6-Client nach seinem /64) öffnet die Zustimmungsseite 60-mal in der Stunde und scheitert am Token- und Widerrufs-Endpunkt 30-mal in der Minute; eine Person stimmt 10 Anfragen in der Stunde zu. Darüber lautet die Antwort `429` mit `Retry-After`.
 - **Geschütztes Abrufen.** Ein Beschreibungsdokument wird per HTTPS nur von öffentlichen Adressen geholt, ohne Weiterleitung und Proxy, höchstens 5 KiB in 5 Sekunden, und eine Stunde behalten.
 
@@ -135,6 +135,10 @@ fn the_pages_of_the_packages_are_current() {
 ## Ereignisse
 
 `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token.
+
+## Ein neues Passwort
+
+Das Paket erfährt nichts von Passwortwechseln. Eine Freigabe endet, wenn ihr Zugriffstoken widerrufen wird; widerrufe also die Tokens der Person, wenn sich ihr Passwort ändert, und jeder Agent, den sie verbunden hat, wird mit ihnen getrennt. Mit `laravel-rust-authentication` ist das ein Listener auf dessen `PasswordChanged`, der `user.revoke_tokens()` aufruft; das README von [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens) zeigt ihn ganz.
 
 ## Einen Inhaber löschen
 

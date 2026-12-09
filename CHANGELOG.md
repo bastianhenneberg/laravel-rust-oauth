@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.2.1 – 2026-12-09
+
+### Fixed
+
+- A `client_id` with a control character, such as a NUL, in the form or the `Authorization` header of
+  `/oauth/token` and `/oauth/revoke`, or in the query of `/oauth/authorize`, is answered as an unknown client:
+  `invalid_client` at the token and revocation endpoints, the error page at the authorization endpoint. Before, it
+  reached the database, which refuses a NUL, and the request ended in an internal error, without signing in. A
+  `client_id` is printable ASCII (RFC 6749 Appendix A.1).
+
 ## 0.2.0 – 2026-12-08
 
 The pages people use in the browser bring `Authenticate` with them, and the package moves to laravel-rust-api-tokens

@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.3.1 – 2026-12-10
+
+### Fixed
+
+- The page of connected agents names itself in the application's header, as the other packages' pages do: it hands
+  its title to the layout as a breadcrumb. Run `laravel oauth:ui` after the update.
+
 ## 0.3.0 – 2026-12-09
 
 The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.

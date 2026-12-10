@@ -1,4 +1,4 @@
-import { router, usePage } from '@inertiajs/react';
+import { router, setLayoutProps, usePage } from '@inertiajs/react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -53,6 +53,15 @@ describe.each(['de', 'en'])('connected agents (%s)', (locale) => {
 
         render(<Index connections={[]} limit={20} />, { wrapper: Ui });
         expect(screen.getByText(t('connections.empty'))).toBeTruthy();
+    });
+
+    it('names the page in the application’s header', () => {
+        mockPage();
+        render(<Index connections={[]} limit={20} />, { wrapper: Ui });
+
+        expect(setLayoutProps).toHaveBeenCalledWith({
+            breadcrumbs: [{ title: t('connections.title'), href: '/oauth/connections' }],
+        });
     });
 
     it('disconnects only after asking', async () => {

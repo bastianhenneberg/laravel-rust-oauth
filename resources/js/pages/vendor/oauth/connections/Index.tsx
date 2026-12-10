@@ -1,5 +1,5 @@
-import { router } from '@inertiajs/react';
-import { useState } from 'react';
+import { router, setLayoutProps, usePage } from '@inertiajs/react';
+import { useEffect, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -31,11 +31,17 @@ interface Connection {
 export default function Index({ connections, limit }: { connections: Connection[]; limit: number }) {
     const { t, label, locale } = useTranslation();
     const DataTable = useDataTable();
+    const { url } = usePage();
+    const title = t('oauth.connections.title');
     // The agent stays chosen while the dialog fades out, so its title keeps the name until it is gone.
     const [leaving, setLeaving] = useState<Connection | null>(null);
     const [asking, setAsking] = useState(false);
     const [processing, setProcessing] = useState(false);
     const date = (value: string) => new Date(value).toLocaleDateString(locale, { dateStyle: 'medium' });
+
+    useEffect(() => {
+        setLayoutProps({ breadcrumbs: [{ title, href: url }] });
+    }, [title, url]);
 
     function disconnect() {
         if (!leaving) {
@@ -116,10 +122,10 @@ export default function Index({ connections, limit }: { connections: Connection[
 
     return (
         <div className="grid gap-8">
-            <PageHeader title={t('oauth.connections.title')} description={t('oauth.connections.description')} />
+            <PageHeader title={title} description={t('oauth.connections.description')} />
             <DataTable
                 id="oauth-connections"
-                label={t('oauth.connections.title')}
+                label={title}
                 columns={columns}
                 rows={connections}
                 rowKey={(connection) => connection.id}

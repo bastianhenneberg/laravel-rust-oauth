@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-oauth"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.99"
 description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."
@@ -34,7 +34,10 @@ ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
 [features]
 # The consent page and the page of one's connected agents, rendered with Inertia, and `laravel oauth:ui`. Without it
 # the same routes answer JSON.
-ui = ["laravel-rust/inertia"]
+ui = ["laravel-rust/inertia", "dep:laravel-rust-wayfinder", "typescript"]
+# `ts_rs::TS` for the types the routes answer with, with an `Oauth` prefix (`OauthConnection`, …), for an application
+# that writes its own pages against the JSON. The pages of `ui` need it, so `ui` brings it along.
+typescript = ["dep:ts-rs"]
 
 [dependencies]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
@@ -63,6 +66,11 @@ form_urlencoded = "1.2"
 # from public addresses alone, futures-core reads that document in pieces, so a large one is cut off early.
 tokio = { version = "1", default-features = false, features = ["net"] }
 futures-core = "0.3"
+# The props of the pages as typed structs (MIT, ours, the companion of the framework's Inertia): `wayfinder:generate`
+# writes their TypeScript into the application, so a page reads exactly what its handler sends. Only with `ui`.
+laravel-rust-wayfinder = { version = "0.3.2", optional = true }
+# The TypeScript of the types the props use (MIT, the most used Rust-to-TypeScript crate); part of wayfinder's API.
+ts-rs = { version = "12", optional = true }
 
 [dev-dependencies]
 # Already a dependency; the tests add its runtime to fetch through the guarded transport.

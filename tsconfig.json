@@ -12,7 +12,8 @@
         "forceConsistentCasingInFileNames": true,
         "types": [],
         "paths": {
-            "@/components/ui/*": ["./resources/js/tests/shadcn/*"]
+            "@/components/ui/*": ["./resources/js/tests/shadcn/*"],
+            "@/wayfinder/*": ["./resources/js/wayfinder/*"]
         }
     },
     "include": ["resources/js/**/*.ts", "resources/js/**/*.tsx", "vite.config.ts"]

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use laravel::http::NoContent;
 #[cfg(feature = "ui")]
-use laravel::inertia::{self, props};
+use laravel::inertia;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_api_tokens::{HasApiTokens, stored_holder_id};
@@ -38,6 +38,7 @@ async fn signed_in(request: &Request) -> laravel::Result<Holder> {
 
 /// An agent a holder connected: a grant with its client's name.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthConnection"))]
 #[non_exhaustive]
 pub struct Connection {
     /// The grant's key, which [`disconnect`] takes.
@@ -49,15 +50,19 @@ pub struct Connection {
     /// What the holder allowed it.
     pub scopes: Vec<Scope>,
     /// When the holder agreed.
+    #[cfg_attr(feature = "typescript", ts(as = "String"))]
     pub created_at: Timestamp,
     /// When the client last got a token.
+    #[cfg_attr(feature = "typescript", ts(as = "String"))]
     pub used_at: Timestamp,
     /// When the holder has to agree again.
+    #[cfg_attr(feature = "typescript", ts(as = "String"))]
     pub expires_at: Timestamp,
 }
 
 /// A scope of a connection, with the key of its label, as the provider's scopes name it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthScope"))]
 #[non_exhaustive]
 pub struct Scope {
     /// The scope as a client asks for it, such as `profile`.
@@ -68,10 +73,23 @@ pub struct Scope {
 
 /// A connection as the page lists it, with where to end it.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthListedConnection"))]
 struct Listed {
     #[serde(flatten)]
     connection: Connection,
+    /// Where the button sends `DELETE` to end it.
     disconnect: String,
+}
+
+/// The page of the agents the signed-in person connected.
+#[cfg(feature = "ui")]
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/oauth/connections/Index")]
+struct ConnectionsPage {
+    /// The connected agents, newest first.
+    connections: Vec<Listed>,
+    /// How many agents one person may connect at a time.
+    limit: u64,
 }
 
 /// The agents `holder` connected, newest first, in two queries whatever their number.
@@ -160,13 +178,11 @@ pub async fn index(request: Request) -> laravel::Result<Response> {
     #[cfg(feature = "ui")]
     if !request.wants_json() {
         let settings = laravel::resolve::<Settings>().await?;
-        return Ok(inertia::render(
-            "vendor/oauth/connections/Index",
-            props! {
-                connections => connections,
-                limit => settings.max_grants_per_holder,
-            },
-        )
+        return Ok(ConnectionsPage {
+            connections,
+            limit: settings.max_grants_per_holder,
+        }
+        .render()
         .into_response());
     }
 

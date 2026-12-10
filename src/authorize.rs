@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashMap};
 use laravel::http::client::reqwest::Url;
 use laravel::http::header::{CACHE_CONTROL, X_FRAME_OPTIONS};
 #[cfg(feature = "ui")]
-use laravel::inertia::{self, props};
+use laravel::inertia;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::time::Timestamp;
@@ -101,6 +101,7 @@ fn answered(session: &Session, authorization: &str) -> Option<Pending> {
 
 /// Why a request is answered here instead of going back to its client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthUntrusted"))]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Untrusted {
     /// A parameter is missing or sent twice, so the client can't be told apart.
@@ -376,11 +377,7 @@ struct RedirectTo {
 fn untrusted(request: &Request, reason: Untrusted) -> Response {
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return (
-            StatusCode::BAD_REQUEST,
-            inertia::render("vendor/oauth/authorize/Error", props! { reason => reason }),
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, ErrorPage { reason }.render()).into_response();
     }
     #[cfg(not(feature = "ui"))]
     let _ = request;
@@ -393,29 +390,63 @@ struct UntrustedBody {
     error: Untrusted,
 }
 
+/// The page of a request that can't go back to its client.
+#[cfg(feature = "ui")]
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/oauth/authorize/Error")]
+struct ErrorPage {
+    /// Why the request is answered here.
+    reason: Untrusted,
+}
+
+/// The consent page.
+#[cfg(feature = "ui")]
+#[derive(laravel_rust_wayfinder::Page)]
+#[page("vendor/oauth/authorize/Show")]
+struct ShowPage {
+    /// Who asks, where the browser goes afterwards, and for what.
+    consent: ConsentPage,
+}
+
 /// What the consent page shows: who asks, where the browser goes afterwards, and for what.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthConsent"))]
 pub(crate) struct ConsentPage {
+    /// The request's key, which the answer sends back.
     authorization: String,
+    /// The client that asks.
     client: ShownClient,
+    /// The host the browser goes back to.
     redirect_host: String,
+    /// Whether it goes back to an address on this device, as a local agent's `http://127.0.0.1`.
     redirects_to_this_device: bool,
+    /// The scopes, in the order the application declared them.
     scopes: Vec<OfferedScope>,
+    /// Where approving posts to.
     approve: String,
+    /// Where denying sends `DELETE` to.
     deny: String,
 }
 
+/// The client that asks, as the consent page names it.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthShownClient"))]
 struct ShownClient {
+    /// The client's name, as it calls itself.
     name: String,
     /// For a client described by its metadata document, the host that published it: what can be trusted about it.
     host: Option<String>,
+    /// How it proves itself.
     kind: ClientKind,
 }
 
+/// A scope the agent asks for, ticked when the person may give it and the application ticks it for new tokens.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthOfferedScope"))]
 struct OfferedScope {
+    /// The scope as a client asks for it, such as `profile`.
     name: &'static str,
+    /// What people read, such as "Read notes", or the key of its translation.
     label: &'static str,
     /// Ticked when the page opens: asked for, the person may give it, and the application ticks it for new tokens.
     checked: bool,
@@ -466,7 +497,7 @@ impl ConsentPage {
 fn consent(request: &Request, page: ConsentPage) -> Response {
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return inertia::render("vendor/oauth/authorize/Show", props! { consent => page }).into_response();
+        return ShowPage { consent: page }.render().into_response();
     }
     #[cfg(not(feature = "ui"))]
     let _ = request;

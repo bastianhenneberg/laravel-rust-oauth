@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.0 – Unreleased
+
+The pages' props are typed in Rust: each page is a struct with `#[derive(Page)]` of laravel-rust-wayfinder, whose
+`wayfinder:generate` writes their TypeScript into the application, so a page reads exactly what its handler sends,
+and an application's page map (`WayfinderServiceProvider::page_modules`) has them only in a build with the package.
+
+### Upgrading
+
+1. With `ui`: add `laravel-rust-wayfinder` 0.3 to the application and register its `WayfinderServiceProvider`, as
+   the package's pages now read their props from `@/wayfinder/pages`.
+2. Raise this dependency to `0.4`, run `laravel oauth:ui` for the pages and `laravel wayfinder:generate` for their
+   types; `assert_ui_current` fails until the pages carry the new version.
+3. Nothing else changes: the routes send the same JSON, and the Rust API is the same.
+
+### Added
+
+- `typescript`: `ts_rs::TS` for the types the routes answer with, prefixed `Oauth` (`OauthConnection`,
+  `OauthScope`, `OauthClientKind`, …), for an application that writes its own pages against the JSON. `ui` brings it
+  along.
+
+### Changed
+
+- The consent page, its error page and the page of connected agents are `#[derive(Page)]` structs; their `.tsx`
+  read `PageProps<'vendor/oauth/…'>` instead of interfaces of their own.
+
 ## 0.3.1 – 2026-12-10
 
 ### Fixed

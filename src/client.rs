@@ -30,6 +30,7 @@ pub(crate) const LONGEST_NAME: usize = 100;
 
 /// What kind of client it is, which says how it proves itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthClientKind"))]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ClientKind {

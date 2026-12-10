@@ -11,6 +11,21 @@ use laravel::testing::prelude::*;
 use laravel_rust_oauth::{Grant, assert_ui_current};
 use serde_json::json;
 
+/// The TypeScript the pages read their props from, as `wayfinder:generate` writes it into an application: checked in
+/// at `resources/js/wayfinder`, so the pages are type-checked here. `OAUTH_BLESS=1` writes it anew.
+#[laravel::test(app = common::create)]
+async fn the_types_of_the_pages_are_current(app: Application) -> laravel::Result<()> {
+    let command = if std::env::var_os("OAUTH_BLESS").is_some() {
+        "wayfinder:generate"
+    } else {
+        "wayfinder:generate --check"
+    };
+
+    app.command(command).await.assert_successful();
+
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 async fn the_consent_page_shows_who_asks_where_the_browser_goes_and_for_what(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;

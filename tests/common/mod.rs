@@ -163,6 +163,8 @@ pub fn configure(oauth: OAuthServiceProvider) -> ApplicationBuilder {
                     .max_tokens_per_holder(1),
             );
             providers.add(oauth);
+            #[cfg(feature = "ui")]
+            providers.add(laravel_rust_wayfinder::WayfinderServiceProvider::new());
         })
         .with_routing(|routing, _| {
             routing

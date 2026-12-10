@@ -11,30 +11,20 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { type OauthListedConnection, type PageProps } from '@/wayfinder/pages';
 
 import { PageHeader } from '../../../../vendor/oauth/frame';
 import { useTranslation } from '../../../../vendor/oauth/i18n';
 import { type OAuthTableColumn, useDataTable } from '../../../../vendor/oauth/ui';
 
-interface Connection {
-    id: number;
-    client: string;
-    host: string | null;
-    scopes: { name: string; label: string | null }[];
-    created_at: string;
-    used_at: string;
-    expires_at: string;
-    disconnect: string;
-}
-
 // The agents the signed-in person connected, each with what it may do and a button that ends it at once.
-export default function Index({ connections, limit }: { connections: Connection[]; limit: number }) {
+export default function Index({ connections, limit }: PageProps<'vendor/oauth/connections/Index'>) {
     const { t, label, locale } = useTranslation();
     const DataTable = useDataTable();
     const { url } = usePage();
     const title = t('oauth.connections.title');
     // The agent stays chosen while the dialog fades out, so its title keeps the name until it is gone.
-    const [leaving, setLeaving] = useState<Connection | null>(null);
+    const [leaving, setLeaving] = useState<OauthListedConnection | null>(null);
     const [asking, setAsking] = useState(false);
     const [processing, setProcessing] = useState(false);
     const date = (value: string) => new Date(value).toLocaleDateString(locale, { dateStyle: 'medium' });
@@ -57,7 +47,7 @@ export default function Index({ connections, limit }: { connections: Connection[
         });
     }
 
-    const columns: OAuthTableColumn<Connection>[] = [
+    const columns: OAuthTableColumn<OauthListedConnection>[] = [
         {
             id: 'agent',
             header: t('oauth.connections.agent'),

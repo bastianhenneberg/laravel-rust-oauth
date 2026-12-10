@@ -5,31 +5,14 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field';
+import { type PageProps } from '@/wayfinder/pages';
 
 import { DecisionFrame } from '../../../../vendor/oauth/frame';
 import { useTranslation } from '../../../../vendor/oauth/i18n';
 
-/** A scope the agent asks for, ticked when the person may give it and the application ticks it for new tokens. */
-interface Scope {
-    name: string;
-    label: string;
-    checked: boolean;
-    available: boolean;
-}
-
-interface Consent {
-    authorization: string;
-    client: { name: string; host: string | null; kind: 'public' | 'document' };
-    redirect_host: string;
-    redirects_to_this_device: boolean;
-    scopes: Scope[];
-    approve: string;
-    deny: string;
-}
-
 // The one decision of a sign-in: who asks, where the browser goes afterwards, and what the agent may do. Allowing
 // and refusing both leave the application, so the server answers with the agent's address and Inertia follows it.
-export default function Show({ consent }: { consent: Consent }) {
+export default function Show({ consent }: PageProps<'vendor/oauth/authorize/Show'>) {
     const { t, label } = useTranslation();
     const app = String(usePage<{ name?: string }>().props.name ?? '');
     const form = useForm({

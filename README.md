@@ -34,10 +34,12 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - Rust 1.99 or newer
 - `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
 - `laravel-rust-api-tokens` 0.5, whose provider you register too: the package issues its tokens
+- With `ui`: `laravel-rust-wayfinder` 0.3 in the application, its provider registered, for the pages' types
 
 | Feature | Default | What it does |
 | --- | --- | --- |
-| `ui` | no | The consent page, its error page and the page of connected agents, rendered with Inertia, and `laravel oauth:ui`. Without it the same routes answer JSON. |
+| `ui` | no | The consent page, its error page and the page of connected agents, rendered with Inertia, their props typed in Rust for `wayfinder:generate`, and `laravel oauth:ui`. Without it the same routes answer JSON. |
+| `typescript` | no | `ts_rs::TS` for the types the routes answer with, prefixed `Oauth`, for an application that writes its own pages against the JSON. `ui` brings it along. |
 
 ## 1. Install
 
@@ -131,6 +133,8 @@ fn the_pages_of_the_packages_are_current() {
     laravel_rust_oauth::assert_ui_current("resources/js");
 }
 ```
+
+The pages read their props from `@/wayfinder/pages`, which `laravel wayfinder:generate` writes from the package's Rust types; their names begin with `Oauth`.
 
 ## Events
 

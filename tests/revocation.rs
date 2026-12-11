@@ -101,26 +101,27 @@ async fn revoking_the_access_token_elsewhere_ends_the_grant_so_no_refresh_brings
     Ok(())
 }
 
-// A public client authenticates by its id alone; one that sends an assertion anyway is refused, not served.
+// A public client authenticates by its id alone; one that sends an assertion anyway, or either half of one, is
+// refused, not served.
 #[laravel::test(app = common::create)]
 async fn a_public_client_that_sends_an_assertion_is_refused(app: Application) -> laravel::Result<()> {
     let client = agent().await?;
     let tokens = connected(&app, &client).await?;
+    let assertion_type = (
+        "client_assertion_type",
+        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+    );
+    let assertion = ("client_assertion", "eyJhbGciOiJSUzI1NiJ9.e30.c2lnbmVk");
+    let revocation = [
+        ("token", tokens["refresh_token"].as_str().unwrap_or_default()),
+        ("client_id", client.client_id.as_str()),
+    ];
 
-    let refused = app
-        .post("/oauth/revoke")
-        .form([
-            ("token", tokens["refresh_token"].as_str().unwrap_or_default()),
-            ("client_id", client.client_id.as_str()),
-            (
-                "client_assertion_type",
-                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-            ),
-            ("client_assertion", "eyJhbGciOiJSUzI1NiJ9.e30.c2lnbmVk"),
-        ])
-        .await;
-    refused.assert_status(401);
-    assert_eq!(refused.json()["error"], "invalid_client");
+    for sent in [&[assertion_type, assertion][..], &[assertion_type], &[assertion]] {
+        let refused = app.post("/oauth/revoke").form([&revocation[..], sent].concat()).await;
+        refused.assert_status(401);
+        assert_eq!(refused.json()["error"], "invalid_client");
+    }
     assert_eq!(Grant::query().count().await?, 1);
 
     Ok(())

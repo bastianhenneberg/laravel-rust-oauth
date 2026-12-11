@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.4 – 2026-12-11
+
+### Fixed
+
+- A metadata document that prefers another client authentication but lists `none` among its
+  `token_endpoint_auth_methods_supported` describes a public client, and is no longer refused. ChatGPT's document
+  prefers `private_key_jwt` and offers `none`, so ChatGPT can now connect.
+- A metadata document's `token_endpoint_auth_methods_supported` counts before its `token_endpoint_auth_method`, which
+  counts only without the list (draft-ietf-oauth-client-id-metadata-document §5). A document whose list lacks `none`,
+  such as one that offers only `private_key_jwt`, or an empty list, describes a confidential client and is refused;
+  until now such a document was taken as a public client when it named no preferred method. A document that offers
+  any `client_secret` method, or has a `client_secret`, is refused as well (§4.1).
+- A public or document client that sends `client_assertion` to the token or revocation endpoint gets
+  `invalid_client`, instead of being served as if it hadn't authenticated (§5).
+- A code, a refresh token and a grant end at the moment their `expires_at` comes, as a token's `exp` does
+  (RFC 7519 §4.1.4). Until now they still gave tokens in that very moment, while the grant was no longer listed or
+  counted among the connected agents; a service account's grant whose time ran out was used once more instead of
+  starting a new one.
+
 ## 0.4.3 – 2026-12-11
 
 Nothing changes in how the package behaves.

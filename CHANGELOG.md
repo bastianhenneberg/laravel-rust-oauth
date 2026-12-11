@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.3 – 2026-12-11
+
+Nothing changes in how the package behaves.
+
+### Documentation
+
+- A test now proves what 0.4.1 already did: an expired grant is no longer listed among the connected agents, on
+  their page or by `connections_of`, and doesn't count towards `max_grants_per_holder`.
+- The README says in plainer words that a grant from before the credentials changed doesn't count towards
+  `max_grants_per_holder`.
+
 ## 0.4.2 – 2026-12-11
 
 ### Fixed

@@ -12,7 +12,7 @@ and an application's page map (`WayfinderServiceProvider::page_modules`) has the
 
 ### Upgrading
 
-1. With `ui`: add `laravel-rust-wayfinder` 0.3 to the application and register its `WayfinderServiceProvider`, as
+1. With `ui`: add `laravel-rust-wayfinder` 0.3.2 to the application and register its `WayfinderServiceProvider`, as
    the package's pages now read their props from `@/wayfinder/pages`.
 2. Raise this dependency to `0.4`, run `laravel oauth:ui` for the pages and `laravel wayfinder:generate` for their
    types; `assert_ui_current` fails until the pages carry the new version.

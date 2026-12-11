@@ -199,7 +199,7 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
             asked_at: laravel::now().timestamp(),
         },
     );
-    let page = ConsentPage::new(authorization, &client, redirect_uri, &scopes, &person, &settings)?;
+    let page = ShownConsent::new(authorization, &client, redirect_uri, &scopes, &person, &settings)?;
 
     Ok(consent(&request, page)
         .with_header(CACHE_CONTROL, "no-store")
@@ -405,13 +405,13 @@ struct ErrorPage {
 #[page("vendor/oauth/authorize/Show")]
 struct ShowPage {
     /// Who asks, where the browser goes afterwards, and for what.
-    consent: ConsentPage,
+    consent: ShownConsent,
 }
 
 /// What the consent page shows: who asks, where the browser goes afterwards, and for what.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthConsent"))]
-pub(crate) struct ConsentPage {
+pub(crate) struct ShownConsent {
     /// The request's key, which the answer sends back.
     authorization: String,
     /// The client that asks.
@@ -454,7 +454,7 @@ struct OfferedScope {
     available: bool,
 }
 
-impl ConsentPage {
+impl ShownConsent {
     fn new(
         authorization: String,
         client: &Client,
@@ -494,15 +494,15 @@ impl ConsentPage {
     }
 }
 
-fn consent(request: &Request, page: ConsentPage) -> Response {
+fn consent(request: &Request, consent: ShownConsent) -> Response {
     #[cfg(feature = "ui")]
     if !request.wants_json() {
-        return ShowPage { consent: page }.render().into_response();
+        return ShowPage { consent }.render().into_response();
     }
     #[cfg(not(feature = "ui"))]
     let _ = request;
 
-    Json(page).into_response()
+    Json(consent).into_response()
 }
 
 #[cfg(test)]

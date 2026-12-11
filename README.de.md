@@ -34,7 +34,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - Rust 1.99 oder neuer
 - `laravel-rust` 0.3 mit einem Datenbanktreiber und der Tabelle `features` (`laravel::feature::table!()`), getestet mit PostgreSQL
 - `laravel-rust-api-tokens` 0.5, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
-- Mit `ui`: `laravel-rust-wayfinder` 0.3 in der Anwendung, sein Provider eingetragen, für die Typen der Seiten
+- Mit `ui`: `laravel-rust-wayfinder` 0.3.2 in der Anwendung, sein Provider eingetragen, für die Typen der Seiten
 
 | Feature | Standard | Was es tut |
 | --- | --- | --- |

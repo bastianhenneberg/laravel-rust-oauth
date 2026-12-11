@@ -280,3 +280,18 @@ async fn a_grant_ends_at_the_moment_its_time_runs_out(app: Application) -> larav
 
     Ok(())
 }
+
+// A refresh token unused for 30 days ends at that moment, though its grant would last longer.
+#[laravel::test(app = common::create)]
+async fn a_refresh_token_ends_at_the_moment_it_was_unused_too_long(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (_ada, client, first) = connected(&app, "notes", &["notes"]).await?;
+
+    app.travel(30.days());
+    assert_eq!(
+        refresh(&app, &client, &first["refresh_token"], None).await.json()["error"],
+        "invalid_grant"
+    );
+
+    Ok(())
+}

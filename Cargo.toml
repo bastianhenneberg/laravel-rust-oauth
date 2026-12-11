@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-oauth"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.99"
 description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."
@@ -43,7 +43,7 @@ typescript = ["dep:ts-rs"]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
 # The tokens a client gets are API tokens of this package, bound to the resource it asked for: the MCP endpoint and
 # every other route that takes them check them as they check every token.
-laravel-rust-api-tokens = "0.5.0"
+laravel-rust-api-tokens = "0.5.1"
 # The framework logs through tracing (MIT) and brings it along: why a client's metadata document was refused.
 tracing = "0.1"
 # Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.

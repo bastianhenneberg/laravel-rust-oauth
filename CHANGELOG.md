@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.1 – 2026-12-11
+
+### Added
+
+- A grant given before its holder's `tokens_valid_since` (laravel-rust-api-tokens 0.5.1), such as before a new
+  password, gives no more tokens: its refresh token gets `invalid_grant` and ends the grant, with the new reason
+  `RevokedBecause::CredentialsChanged`, and a code given before it is worth no token (RFC 9700 §4.14.2). It holds
+  however the grant survived the change, without a listener having to catch it.
+
+### Changed
+
+- Requires laravel-rust-api-tokens 0.5.1.
+
 ## 0.4.0 – 2026-12-11
 
 The pages' props are typed in Rust: each page is a struct with `#[derive(Page)]` of laravel-rust-wayfinder, whose

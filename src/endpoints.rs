@@ -222,7 +222,9 @@ async fn grant_of(token: &str) -> laravel::Result<Option<Grant>> {
 
 /// The client that sent the request, authenticated as its kind asks: a confidential client with its secret, in the
 /// `Authorization` header (`client_secret_basic`) or the form (`client_secret_post`), a public or document client by
-/// its `client_id` alone (RFC 6749 §2.3, OAuth 2.1 §2.4).
+/// its `client_id` alone (RFC 6749 §2.3, OAuth 2.1 §2.4). A client assertion is refused: this server takes none, and
+/// a public client that authenticates anyway mustn't be served as one that didn't
+/// (draft-ietf-oauth-client-id-metadata-document §5).
 async fn authenticated_client(request: &Request, form: &Form) -> laravel::Result<Result<Client, OAuthError>> {
     let headers = request.headers().get_all(AUTHORIZATION);
     if headers.iter().nth(1).is_some() {
@@ -257,11 +259,13 @@ async fn authenticated_client(request: &Request, form: &Form) -> laravel::Result
     let Some(client) = Client::named(&client_id).await? else {
         return Ok(Err(failed));
     };
-    let proven = match (client.kind, secret) {
-        (ClientKind::Confidential, Some(secret)) => client.has_secret(&secret),
-        (ClientKind::Public | ClientKind::Document, None) => true,
-        _ => false,
-    };
+    let asserted = form.get("client_assertion").is_some() || form.get("client_assertion_type").is_some();
+    let proven = !asserted
+        && match (client.kind, secret) {
+            (ClientKind::Confidential, Some(secret)) => client.has_secret(&secret),
+            (ClientKind::Public | ClientKind::Document, None) => true,
+            _ => false,
+        };
 
     Ok(if proven { Ok(client) } else { Err(failed) })
 }

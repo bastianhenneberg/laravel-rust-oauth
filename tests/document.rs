@@ -39,6 +39,16 @@ fn chatgpt_document() -> Value {
     })
 }
 
+/// The document, with the method it prefers and the list of those it offers as given; `None` leaves a field out.
+fn offering(preferred: Option<&str>, offered: Option<Value>) -> Value {
+    let mut document = document();
+    document["token_endpoint_auth_method"] = preferred.map_or(Value::Null, |method| json!(method));
+    if let Some(offered) = offered {
+        document["token_endpoint_auth_methods_supported"] = offered;
+    }
+    document
+}
+
 fn request(client_id: &str) -> String {
     request_to(client_id, REDIRECT_URI)
 }
@@ -141,18 +151,30 @@ async fn an_agent_that_also_offers_no_client_authentication_signs_in_as_a_public
     let location = answer.json()["redirect_to"].as_str().unwrap_or_default().to_owned();
     assert!(location.starts_with(CHATGPT_REDIRECT_URI), "{location}");
     let code = parameter(&location, "code").unwrap_or_default();
-    let tokens = token(
-        &app,
+    let exchange = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", CHATGPT_REDIRECT_URI),
+        ("code_verifier", VERIFIER),
+        ("client_id", CHATGPT),
+        ("resource", RESOURCE),
+    ];
+    // A public client that authenticates anyway is refused, not served as if it hadn't.
+    let asserted = [
+        &exchange[..],
         &[
-            ("grant_type", "authorization_code"),
-            ("code", &code),
-            ("redirect_uri", CHATGPT_REDIRECT_URI),
-            ("code_verifier", VERIFIER),
-            ("client_id", CHATGPT),
-            ("resource", RESOURCE),
+            (
+                "client_assertion_type",
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            ),
+            ("client_assertion", "eyJhbGciOiJSUzI1NiJ9.e30.c2lnbmVk"),
         ],
-    )
-    .await;
+    ]
+    .concat();
+    let refused = token(&app, &asserted).await;
+    refused.assert_status(401);
+    assert_eq!(refused.json()["error"], "invalid_client");
+    let tokens = token(&app, &exchange).await;
     tokens.assert_ok();
     app.get("/mcp")
         .token(tokens.json()["access_token"].as_str().unwrap_or_default())
@@ -222,12 +244,8 @@ async fn a_document_that_doesnt_describe_a_safe_public_client_at_its_url_is_refu
     other_id["client_id"] = json!("https://other.example.com/client.json");
     let mut with_secret = document();
     with_secret["token_endpoint_auth_method"] = json!("client_secret_basic");
-    let mut signed_assertion_only = chatgpt_document();
-    signed_assertion_only["client_id"] = json!(CLIENT_ID);
-    signed_assertion_only["redirect_uris"] = json!(["http://localhost/callback"]);
-    signed_assertion_only["token_endpoint_auth_methods_supported"] = json!(["private_key_jwt"]);
     let mut secret_besides_none = document();
-    secret_besides_none["token_endpoint_auth_methods_supported"] = json!(["none", "client_secret_post"]);
+    secret_besides_none["token_endpoint_auth_methods_supported"] = json!(["none"]);
     secret_besides_none["client_secret"] = json!("shared");
     let mut unsafe_redirect = document();
     unsafe_redirect["redirect_uris"] = json!(["http://evil.example.com/callback"]);
@@ -244,8 +262,20 @@ async fn a_document_that_doesnt_describe_a_safe_public_client_at_its_url_is_refu
     for refused in [
         client::response().json(other_id),
         client::response().json(with_secret),
-        client::response().json(signed_assertion_only),
         client::response().json(secret_besides_none),
+        // The list of methods counts before the one preferred, which counts only without a list: a client that
+        // offers no `none` is a confidential one, and no shared secret may be offered at all.
+        client::response().json(offering(Some("private_key_jwt"), Some(json!(["private_key_jwt"])))),
+        client::response().json(offering(None, Some(json!(["private_key_jwt"])))),
+        client::response().json(offering(None, Some(json!(["client_secret_basic"])))),
+        client::response().json(offering(Some("none"), Some(json!(["private_key_jwt"])))),
+        client::response().json(offering(None, Some(json!([])))),
+        client::response().json(offering(
+            Some("private_key_jwt"),
+            Some(json!(["client_secret_basic", "none"])),
+        )),
+        client::response().json(offering(Some("private_key_jwt"), None)),
+        client::response().json(offering(Some("client_secret_post"), None)),
         client::response().json(unsafe_redirect),
         large,
         html,

@@ -119,20 +119,23 @@ struct Document {
 
 impl Document {
     /// Whether the client can do without authenticating at the token endpoint, the only way this server offers a
-    /// client it knows by its document: it names `none` or no method, or it offers `none` next to the one it
-    /// prefers, such as `private_key_jwt`, and then picks `none` from the methods this server's metadata lists.
+    /// client it knows by its document. The methods it offers count, and the one it prefers only when it lists none
+    /// (draft-ietf-oauth-client-id-metadata-document §5): `none` must be among them, so a client that offers
+    /// `private_key_jwt` next to it picks `none` from the methods this server's metadata lists, while one that offers
+    /// only `private_key_jwt` is a confidential client. A document may not offer a shared secret at all (§4.1).
     fn is_public(&self) -> bool {
-        let prefers_none = self
-            .token_endpoint_auth_method
-            .as_deref()
-            .is_none_or(|method| method == "none");
-        let offers_none = self
-            .token_endpoint_auth_methods_supported
+        let preferred = self.token_endpoint_auth_method.as_deref();
+        let offered: Vec<&str> = match &self.token_endpoint_auth_methods_supported {
+            Some(offered) => offered.iter().map(String::as_str).collect(),
+            None => vec![preferred.unwrap_or("none")],
+        };
+        let offers_a_secret = offered
             .iter()
-            .flatten()
-            .any(|method| method == "none");
+            .copied()
+            .chain(preferred)
+            .any(|method| method.starts_with("client_secret"));
 
-        self.client_secret.is_none() && (prefers_none || offers_none)
+        self.client_secret.is_none() && offered.contains(&"none") && !offers_a_secret
     }
 }
 

@@ -493,6 +493,24 @@ async fn a_code_is_worth_nothing_at_the_moment_its_minute_runs_out(app: Applicat
     Ok(())
 }
 
+// An access token ends at the moment its `expires_in` runs out, as a token's `exp` does (RFC 7519 §4.1.4).
+#[laravel::test(app = common::create)]
+async fn an_access_token_ends_at_the_moment_its_lifetime_runs_out(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    let tokens = exchange(&app, &client, &code).await.json();
+    let access_token = tokens["access_token"].as_str().unwrap_or_default();
+
+    app.travel(59.minutes().seconds(59));
+    app.get("/mcp").token(access_token).await.assert_ok();
+    app.travel(1.seconds());
+    app.get("/mcp").token(access_token).await.assert_unauthorized();
+
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 async fn the_consent_page_compares_the_resource_as_a_url(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;

@@ -118,12 +118,12 @@ async fn an_agent_connected_before_the_credentials_changed_is_no_longer_listed(
     })
     .await?;
 
-    let listed = app
-        .get("/oauth/connections")
+    app.get("/oauth/connections")
         .acting_as(&ada)
         .header("accept", "application/json")
-        .await;
-    listed.assert_ok().assert_json(json!([]));
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([]));
     assert!(laravel_rust_oauth::connections_of(&ada).await?.is_empty());
     assert_eq!(Grant::query().count().await?, 1);
 
@@ -163,6 +163,34 @@ async fn an_agent_connected_at_the_moment_the_credentials_changed_stays_listed(
     })
     .await?;
 
+    assert_eq!(laravel_rust_oauth::connections_of(&ada).await?.len(), 1);
+
+    Ok(())
+}
+
+// The application allows three agents. Grants past their 90 days give no token, so they leave the list and make room.
+#[laravel::test(app = common::create)]
+async fn expired_agents_are_no_longer_listed_and_leave_room_for_new_ones(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    for _ in 0..3 {
+        let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+        exchange(&app, &client, &code).await.assert_ok();
+    }
+
+    app.travel(91.days());
+    app.get("/oauth/connections")
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await
+        .assert_ok()
+        .assert_exact_json(json!([]));
+    assert!(laravel_rust_oauth::connections_of(&ada).await?.is_empty());
+    assert_eq!(Grant::query().count().await?, 3);
+
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    exchange(&app, &client, &code).await.assert_ok();
+    assert_eq!(Grant::query().count().await?, 4);
     assert_eq!(laravel_rust_oauth::connections_of(&ada).await?.len(), 1);
 
     Ok(())

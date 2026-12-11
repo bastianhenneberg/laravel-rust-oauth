@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.2 – 2026-12-11
+
+### Fixed
+
+- An agent connected before its holder's `tokens_valid_since`, such as before a new password, is no longer listed on
+  the page of connected agents or by `connections_of`, and no longer counts towards `max_grants_per_holder`: its grant
+  gives no token any more, but until its first refresh ended it, it was shown as connected and could keep the person
+  from connecting a new agent.
+
 ## 0.4.1 – 2026-12-11
 
 ### Added

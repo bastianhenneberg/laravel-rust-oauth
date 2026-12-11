@@ -112,7 +112,28 @@ struct Document {
     #[serde(default)]
     token_endpoint_auth_method: Option<String>,
     #[serde(default)]
+    token_endpoint_auth_methods_supported: Option<Vec<String>>,
+    #[serde(default)]
     client_secret: Option<serde_json::Value>,
+}
+
+impl Document {
+    /// Whether the client can do without authenticating at the token endpoint, the only way this server offers a
+    /// client it knows by its document: it names `none` or no method, or it offers `none` next to the one it
+    /// prefers, such as `private_key_jwt`, and then picks `none` from the methods this server's metadata lists.
+    fn is_public(&self) -> bool {
+        let prefers_none = self
+            .token_endpoint_auth_method
+            .as_deref()
+            .is_none_or(|method| method == "none");
+        let offers_none = self
+            .token_endpoint_auth_methods_supported
+            .iter()
+            .flatten()
+            .any(|method| method == "none");
+
+        self.client_secret.is_none() && (prefers_none || offers_none)
+    }
 }
 
 /// The document at `client_id`, when it describes a public client at exactly that URL with redirect URIs this server
@@ -122,12 +143,7 @@ pub(crate) fn read(client_id: &str, body: &[u8]) -> Result<Described, &'static s
     if document.client_id != client_id {
         return Err("its client_id isn't the URL it was fetched from");
     }
-    if document.client_secret.is_some()
-        || document
-            .token_endpoint_auth_method
-            .as_deref()
-            .is_some_and(|method| method != "none")
-    {
+    if !document.is_public() {
         return Err("it asks for a client authentication this server doesn't offer documents");
     }
     if document.redirect_uris.is_empty() || !document.redirect_uris.iter().all(|uri| is_redirect_uri(uri)) {

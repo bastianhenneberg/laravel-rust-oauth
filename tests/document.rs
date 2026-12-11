@@ -1,6 +1,6 @@
 mod common;
 
-use common::{REDIRECT_URI, User, VERIFIER, challenge, parameter, token};
+use common::{REDIRECT_URI, RESOURCE, User, VERIFIER, challenge, parameter, token};
 use laravel::http::client;
 use laravel::model::update;
 use laravel::testing::TestResponse;
@@ -19,11 +19,35 @@ fn document() -> Value {
     })
 }
 
+const CHATGPT: &str = "https://chatgpt.com/oauth/client.json";
+const CHATGPT_REDIRECT_URI: &str = "https://chatgpt.com/connector_platform_oauth_redirect";
+
+// The document chatgpt.com publishes for ChatGPT: it prefers `private_key_jwt` and offers `none` as well.
+fn chatgpt_document() -> Value {
+    json!({
+        "client_id": CHATGPT,
+        "client_uri": "https://chatgpt.com/",
+        "redirect_uris": [CHATGPT_REDIRECT_URI],
+        "client_name": "ChatGPT",
+        "logo_uri": "https://persistent.oaistatic.com/sonic/misc/openai-logo.png",
+        "token_endpoint_auth_method": "private_key_jwt",
+        "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"],
+        "grant_types": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        "response_types": ["code"],
+        "token_endpoint_auth_signing_alg": "RS256",
+        "jwks_uri": "https://chatgpt.com/oauth/jwks.json",
+    })
+}
+
 fn request(client_id: &str) -> String {
+    request_to(client_id, REDIRECT_URI)
+}
+
+fn request_to(client_id: &str, redirect_uri: &str) -> String {
     form_urlencoded::Serializer::new(String::new())
         .append_pair("response_type", "code")
         .append_pair("client_id", client_id)
-        .append_pair("redirect_uri", REDIRECT_URI)
+        .append_pair("redirect_uri", redirect_uri)
         .append_pair("code_challenge", &challenge(VERIFIER))
         .append_pair("code_challenge_method", "S256")
         .append_pair("scope", "notes")
@@ -73,6 +97,59 @@ async fn an_agent_named_by_its_metadata_document_signs_in_without_registering(ap
             ("redirect_uri", REDIRECT_URI),
             ("code_verifier", VERIFIER),
             ("client_id", CLIENT_ID),
+        ],
+    )
+    .await;
+    tokens.assert_ok();
+    app.get("/mcp")
+        .token(tokens.json()["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+// This server takes no `private_key_jwt`, so a client that offers `none` as well uses that, as ChatGPT does.
+#[laravel::test(app = common::create)]
+async fn an_agent_that_also_offers_no_client_authentication_signs_in_as_a_public_client(
+    app: Application,
+) -> laravel::Result<()> {
+    let _http = client::fake().with("chatgpt.com/*", chatgpt_document());
+    let ada = User::named("Ada").await?;
+    let resource = form_urlencoded::Serializer::new(String::new())
+        .append_pair("resource", RESOURCE)
+        .finish();
+    let query = format!("{}&{resource}", request_to(CHATGPT, CHATGPT_REDIRECT_URI));
+
+    let page = app
+        .get(format!("/oauth/authorize?{query}"))
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await;
+    page.assert_ok();
+    let shown = page.json();
+    assert_eq!(
+        shown["client"],
+        json!({ "name": "ChatGPT", "host": "chatgpt.com", "kind": "document" })
+    );
+    let answer = app
+        .post("/oauth/authorize")
+        .acting_as(&ada)
+        .with_cookies_from(&page)
+        .json(json!({ "authorization": shown["authorization"], "scopes": ["notes"] }))
+        .await;
+    let location = answer.json()["redirect_to"].as_str().unwrap_or_default().to_owned();
+    assert!(location.starts_with(CHATGPT_REDIRECT_URI), "{location}");
+    let code = parameter(&location, "code").unwrap_or_default();
+    let tokens = token(
+        &app,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", CHATGPT_REDIRECT_URI),
+            ("code_verifier", VERIFIER),
+            ("client_id", CHATGPT),
+            ("resource", RESOURCE),
         ],
     )
     .await;
@@ -145,6 +222,13 @@ async fn a_document_that_doesnt_describe_a_safe_public_client_at_its_url_is_refu
     other_id["client_id"] = json!("https://other.example.com/client.json");
     let mut with_secret = document();
     with_secret["token_endpoint_auth_method"] = json!("client_secret_basic");
+    let mut signed_assertion_only = chatgpt_document();
+    signed_assertion_only["client_id"] = json!(CLIENT_ID);
+    signed_assertion_only["redirect_uris"] = json!(["http://localhost/callback"]);
+    signed_assertion_only["token_endpoint_auth_methods_supported"] = json!(["private_key_jwt"]);
+    let mut secret_besides_none = document();
+    secret_besides_none["token_endpoint_auth_methods_supported"] = json!(["none", "client_secret_post"]);
+    secret_besides_none["client_secret"] = json!("shared");
     let mut unsafe_redirect = document();
     unsafe_redirect["redirect_uris"] = json!(["http://evil.example.com/callback"]);
     let large = client::response()
@@ -160,6 +244,8 @@ async fn a_document_that_doesnt_describe_a_safe_public_client_at_its_url_is_refu
     for refused in [
         client::response().json(other_id),
         client::response().json(with_secret),
+        client::response().json(signed_assertion_only),
+        client::response().json(secret_besides_none),
         client::response().json(unsafe_redirect),
         large,
         html,

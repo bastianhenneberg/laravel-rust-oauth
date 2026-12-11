@@ -20,7 +20,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
 
 - **The tokens are API tokens.** An access token is a token of [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens), bound to the one resource it was asked for and working for an hour: whatever checks API tokens checks it, with the same abilities, the same rate limits and the same revocation. Agents don't count towards a person's personal tokens; they have a limit of their own, 20 unless you choose another.
-- **No open registration.** Agents name themselves by the HTTPS URL of a metadata document they publish ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), the way MCP prefers), or you register them. Nobody can create clients by asking.
+- **No open registration.** Agents name themselves by the HTTPS URL of a metadata document they publish ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), the way MCP prefers), or you register them. Nobody can create clients by asking. Such an agent is a public client: its document names `none` or no `token_endpoint_auth_method`, or lists `none` among its `token_endpoint_auth_methods_supported`, as ChatGPT's does next to `private_key_jwt`.
 - **PKCE, exact addresses, the issuer.** S256 only; redirect URIs compared exactly, a loopback address on any port (RFC 8252); every answer carries `iss` (RFC 9207). A request whose agent or address can't be trusted is answered on the page and sent nowhere.
 - **Codes and refresh tokens work once.** A code lives a minute. A refresh token is replaced with every use, lives 30 days unused, and a grant ends after 90 days. A code or refresh token that comes back ends everything it gave (RFC 9700).
 - **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
@@ -161,7 +161,7 @@ The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; overr
 
 - **One resource.** Tokens are for one resource, such as the MCP endpoint.
 - **No open registration.** Dynamic client registration (RFC 7591) isn't offered: MCP prefers metadata documents, and anyone could register a client otherwise.
-- **`client_secret_basic` and `client_secret_post`.** `private_key_jwt` is to come.
+- **`client_secret_basic` and `client_secret_post`.** `private_key_jwt` is to come; until then a metadata document that offers nothing besides it is refused.
 - **Opaque tokens.** No JWT: the resource asks the database, which ends a token the moment it is revoked.
 - **No step-up.** An agent that needs a scope it wasn't given asks the person again; `insufficient_scope` isn't answered yet.
 - **The agents' limit holds per request, not under a lock.** Codes of one person exchanged in the very same moment can each pass the count, so a person may end up one or two agents over it.

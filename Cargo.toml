@@ -60,7 +60,7 @@ subtle = "2.6"
 # Come with the framework already: base64 (MIT/Apache-2.0) writes the BASE64URL of PKCE's challenge (RFC 7636 §4.2),
 # servo's form_urlencoded (MIT/Apache-2.0) reads the token endpoint's form and writes the query of a redirect back to
 # the client.
-base64 = "0.22"
+base64 = "0.23"
 form_urlencoded = "1.2"
 # Come with the framework already (MIT): tokio resolves a client's host so that its metadata document is fetched
 # from public addresses alone, futures-core reads that document in pieces, so a large one is cut off early.

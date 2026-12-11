@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.4.5 – 2026-12-12
+
+### Fixed
+
+- An access token ends at the moment its `expires_in` runs out, as a token's `exp` does (RFC 7519 §4.1.4), as codes,
+  refresh tokens and grants do since 0.4.4. Until now it still worked in that very moment.
+
+### Changed
+
+- Requires laravel-rust-api-tokens 0.5.2.
+
 ## 0.4.4 – 2026-12-11
 
 ### Fixed

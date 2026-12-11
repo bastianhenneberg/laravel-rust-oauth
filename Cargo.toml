@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-oauth"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2024"
 rust-version = "1.99"
 description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."

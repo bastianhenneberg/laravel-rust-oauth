@@ -5,6 +5,7 @@ use std::pin::Pin;
 
 use laravel::auth::Authenticatable;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 pub(crate) use laravel_rust_api_tokens::Holder;
 use laravel_rust_api_tokens::{Ability, HasApiTokens, NewAccessToken};
 
@@ -24,6 +25,9 @@ pub(crate) struct Issue {
     pub(crate) scopes: Vec<Ability>,
     pub(crate) resource: String,
     pub(crate) minutes: u32,
+    /// When what the token rests on was given: the grant it refreshes, or the code it is exchanged for. A holder whose
+    /// [`tokens_valid_since`](HasApiTokens::tokens_valid_since) is later, such as after a new password, gets none.
+    pub(crate) given_at: Timestamp,
 }
 
 /// An access token issued, with the scopes it got: those asked for that its holder may still give.
@@ -40,6 +44,8 @@ pub(crate) enum Refused {
     Holder,
     /// The holder may give none of the scopes any more.
     Scopes,
+    /// What the token would rest on was given before the holder's credentials last changed.
+    Older,
 }
 
 /// Finds the holder stored as kind and key and issues a token for them, or says why not.
@@ -140,6 +146,13 @@ async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Re
     };
     if Holder::of(&found)? != holder || !found.may_use_tokens().await? {
         return Ok(Err(Refused::Holder));
+    }
+    if found
+        .tokens_valid_since()
+        .await?
+        .is_some_and(|since| issue.given_at < since)
+    {
+        return Ok(Err(Refused::Older));
     }
     let scopes = grantable(&found, &issue.scopes).await?;
     if scopes.is_empty() {

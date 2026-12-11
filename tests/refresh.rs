@@ -212,3 +212,46 @@ async fn ending_a_grant_loaded_before_a_refresh_ends_the_token_the_refresh_issue
 
     Ok(())
 }
+
+// RFC 9700 §4.14.2: a new password, or whatever else the application counts, ends what was given before it.
+#[laravel::test(app = common::create)]
+async fn a_grant_given_before_the_credentials_changed_gives_no_new_token(app: Application) -> laravel::Result<()> {
+    let (mut ada, client, first) = connected(&app, "notes", &["notes"]).await?;
+    laravel::model::update!(ada {
+        credentials_changed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    let refused = refresh(&app, &client, &first["refresh_token"], None).await;
+    refused.assert_status(400);
+    assert_eq!(refused.json()["error"], "invalid_grant");
+    assert_eq!(Grant::query().count().await?, 0);
+    app.get("/mcp")
+        .token(first["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_unauthorized();
+
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    let again = exchange(&app, &client, &code).await.json();
+    app.get("/mcp")
+        .token(again["access_token"].as_str().unwrap_or_default())
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+// The columns keep microseconds, the clock nanoseconds: a grant given at the moment of the change still refreshes.
+#[laravel::test(app = common::create)]
+async fn a_grant_given_at_the_moment_the_credentials_changed_still_refreshes(app: Application) -> laravel::Result<()> {
+    let (mut ada, client, first) = connected(&app, "notes", &["notes"]).await?;
+    let given = Grant::query().first().await?.map(|grant| grant.created_at);
+    laravel::model::update!(ada {
+        credentials_changed_at: given
+    })
+    .await?;
+
+    refresh(&app, &client, &first["refresh_token"], None).await.assert_ok();
+
+    Ok(())
+}

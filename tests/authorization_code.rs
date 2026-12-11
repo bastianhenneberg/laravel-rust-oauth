@@ -675,3 +675,22 @@ async fn one_person_allows_ten_requests_an_hour(app: Application) -> laravel::Re
 
     Ok(())
 }
+
+// A code is a grant on its way: one given before the credentials changed is worth no token after it.
+#[laravel::test(app = common::create)]
+async fn a_code_given_before_the_credentials_changed_gives_no_token(app: Application) -> laravel::Result<()> {
+    let mut ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    update!(ada {
+        credentials_changed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    let refused = exchange(&app, &client, &code).await;
+    refused.assert_status(400);
+    assert_eq!(refused.json()["error"], "invalid_grant");
+    assert_eq!(Grant::query().count().await?, 0);
+
+    Ok(())
+}

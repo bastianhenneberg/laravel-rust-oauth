@@ -199,7 +199,18 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             return Ok(Err(OAuthError::InvalidGrant));
         }
         let scopes = scope::from_names(&code.scopes.0, &settings);
-        let Ok(grant) = start(client, holder, &code.resource, &scopes, &settings, holders.people).await? else {
+        let given_at = code.created_at;
+        let Ok(grant) = start(
+            client,
+            holder,
+            &code.resource,
+            &scopes,
+            &settings,
+            holders.people,
+            given_at,
+        )
+        .await?
+        else {
             return Ok(Err(OAuthError::InvalidGrant));
         };
         update!(code {
@@ -237,7 +248,11 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
             .await?;
         let started = match existing {
             Some(grant) if grant.resource == resource && !grant.expires_at.is_past() => {
-                let issue = grant.issue(client, &scopes, &settings);
+                // The client proves itself with its secret on every request, not with the grant it was given before.
+                let issue = Issue {
+                    given_at: laravel::now().timestamp(),
+                    ..grant.issue(client, &scopes, &settings)
+                };
                 match services(holder, issue).await? {
                     Ok(issued) => {
                         let mut started = Started { grant, issued };
@@ -251,7 +266,8 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
                 if let Some(grant) = existing {
                     grant.end_quietly().await?;
                 }
-                start(client, holder, resource, &scopes, &settings, services).await?
+                let now = laravel::now().timestamp();
+                start(client, holder, resource, &scopes, &settings, services, now).await?
             }
         };
         let started = match started {
@@ -259,7 +275,7 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
             // The client proved who it is, but acts for a holder that may no longer use tokens: it may not use this
             // grant (RFC 6749 §5.2). Not `invalid_client`, which would send its operator after a secret that is
             // right, nor `invalid_scope`, which would have it ask for other scopes.
-            Err(Refused::Holder) => return Ok(Err(OAuthError::UnauthorizedClient)),
+            Err(Refused::Holder | Refused::Older) => return Ok(Err(OAuthError::UnauthorizedClient)),
             Err(Refused::Scopes) => return Ok(Err(OAuthError::InvalidScope)),
         };
 
@@ -320,8 +336,13 @@ pub(crate) async fn refresh(client: &Client, asked: Refresh<'_>) -> Answer {
         };
 
         let issue = grant.issue(client, &scopes, &settings);
-        let Ok(issued) = (holders.people)(grant.holder(), issue).await? else {
-            return Ok(Err(OAuthError::InvalidGrant));
+        let issued = match (holders.people)(grant.holder(), issue).await? {
+            Ok(issued) => issued,
+            Err(Refused::Older) => {
+                grant.revoke(RevokedBecause::CredentialsChanged).await?;
+                return Ok(Err(OAuthError::InvalidGrant));
+            }
+            Err(_) => return Ok(Err(OAuthError::InvalidGrant)),
         };
         update!(presented {
             rotated_at: Some(laravel::now().timestamp()),
@@ -349,12 +370,14 @@ async fn start(
     scopes: &[Ability],
     settings: &Settings,
     issuer: Issuer,
+    given_at: Timestamp,
 ) -> laravel::Result<Result<Started, Refused>> {
     let issue = Issue {
         name: client.name.clone(),
         scopes: scopes.to_vec(),
         resource: resource.to_owned(),
         minutes: settings.access_token_minutes,
+        given_at,
     };
     let first = match issuer(holder.clone(), issue).await? {
         Ok(first) => first,
@@ -446,6 +469,7 @@ impl Grant {
             scopes: scopes.to_vec(),
             resource: self.resource.clone(),
             minutes: settings.access_token_minutes,
+            given_at: self.created_at,
         }
     }
 

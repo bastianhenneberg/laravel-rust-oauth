@@ -117,4 +117,7 @@ pub enum RevokedBecause {
     SecretRotated,
     /// Whoever gave it was deleted.
     HolderDeleted,
+    /// It was given before its holder's credentials last changed, such as before a new password (RFC 9700 §4.14.2),
+    /// and its refresh token came back.
+    CredentialsChanged,
 }

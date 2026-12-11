@@ -174,7 +174,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             }
             return Ok(Err(OAuthError::InvalidGrant));
         }
-        if code.expires_at.is_past() || asked.redirect_uri != Some(code.redirect_uri.as_str()) {
+        if !code.expires_at.is_future() || asked.redirect_uri != Some(code.redirect_uri.as_str()) {
             return Ok(Err(OAuthError::InvalidGrant));
         }
         if !asked
@@ -248,7 +248,7 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
             .first()
             .await?;
         let started = match existing {
-            Some(grant) if grant.resource == resource && !grant.expires_at.is_past() => {
+            Some(grant) if grant.resource == resource && grant.expires_at.is_future() => {
                 // The client proves itself with its secret on every request, not with the grant it was given before.
                 let issue = Issue {
                     given_at: laravel::now().timestamp(),
@@ -318,7 +318,7 @@ pub(crate) async fn refresh(client: &Client, asked: Refresh<'_>) -> Answer {
             grant.revoke(RevokedBecause::RefreshTokenReused).await?;
             return Ok(Err(OAuthError::InvalidGrant));
         }
-        if presented.expires_at.is_past() || grant.expires_at.is_past() {
+        if !presented.expires_at.is_future() || !grant.expires_at.is_future() {
             return Ok(Err(OAuthError::InvalidGrant));
         }
         if asked

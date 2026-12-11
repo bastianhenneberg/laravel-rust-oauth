@@ -198,3 +198,31 @@ async fn a_service_account_that_may_no_longer_use_tokens_gets_none(app: Applicat
 
     Ok(())
 }
+
+// A grant whose time ran out this very moment gives no more tokens: the client's next request starts a new one.
+#[laravel::test(app = common::create)]
+async fn a_service_account_gets_a_new_grant_at_the_moment_the_old_one_runs_out(
+    app: Application,
+) -> laravel::Result<()> {
+    app.freeze_second();
+    let (_account, new) = service().await?;
+    let secret = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
+    let ask = || {
+        app.post("/oauth/token")
+            .header("authorization", basic(&new.client.client_id, &secret))
+            .form([("grant_type", "client_credentials"), ("resource", RESOURCE)])
+    };
+    ask().await.assert_ok();
+    let first = Grant::query()
+        .first()
+        .await?
+        .unwrap_or_else(|| unreachable!("a grant was started"));
+
+    app.travel_to(first.expires_at);
+    ask().await.assert_ok();
+    let grants: Vec<i64> = Grant::query().get().await?.into_iter().map(|grant| grant.id).collect();
+    assert_eq!(grants.len(), 1);
+    assert_ne!(grants[0], first.id);
+
+    Ok(())
+}

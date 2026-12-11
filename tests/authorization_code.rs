@@ -479,6 +479,20 @@ async fn a_code_works_once_with_its_verifier_redirect_uri_and_client_within_a_mi
     Ok(())
 }
 
+// A code's `expires_at` is its first moment without worth, as a token's `exp` is (RFC 7519 §4.1.4).
+#[laravel::test(app = common::create)]
+async fn a_code_is_worth_nothing_at_the_moment_its_minute_runs_out(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+
+    app.travel(60.seconds());
+    assert_eq!(exchange(&app, &client, &code).await.json()["error"], "invalid_grant");
+
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 async fn the_consent_page_compares_the_resource_as_a_url(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;

@@ -258,3 +258,25 @@ async fn a_grant_given_at_the_moment_the_credentials_changed_still_refreshes(app
 
     Ok(())
 }
+
+// A grant's `expires_at` is its first moment without tokens: from then on it is neither listed nor refreshed.
+#[laravel::test(app = common::create)]
+async fn a_grant_ends_at_the_moment_its_time_runs_out(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let (ada, client, first) = connected(&app, "notes", &["notes"]).await?;
+    let mut grant = Grant::query()
+        .first()
+        .await?
+        .unwrap_or_else(|| unreachable!("Ada connected"));
+    let ends_at = laravel::now().checked_add(1.hours())?.timestamp();
+    laravel::model::update!(grant { expires_at: ends_at }).await?;
+
+    app.travel_to(ends_at);
+    assert!(laravel_rust_oauth::connections_of(&ada).await?.is_empty());
+    assert_eq!(
+        refresh(&app, &client, &first["refresh_token"], None).await.json()["error"],
+        "invalid_grant"
+    );
+
+    Ok(())
+}

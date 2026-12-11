@@ -1,6 +1,7 @@
 mod common;
 
 use common::{User, agent, consent, exchange};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel_rust_oauth::Grant;
 use serde_json::json;
@@ -99,6 +100,70 @@ async fn the_application_lists_and_ends_a_holders_connections(app: Application) 
     assert_eq!(Grant::query().count().await?, 1);
     assert!(laravel_rust_oauth::disconnect(&ada, connections[0].id).await?);
     assert_eq!(Grant::query().count().await?, 0);
+
+    Ok(())
+}
+
+// A grant from before the credentials changed gives no token any more: the first refresh would end it.
+#[laravel::test(app = common::create)]
+async fn an_agent_connected_before_the_credentials_changed_is_no_longer_listed(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    exchange(&app, &client, &code).await.assert_ok();
+    update!(ada {
+        credentials_changed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    let listed = app
+        .get("/oauth/connections")
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await;
+    listed.assert_ok().assert_json(json!([]));
+    assert!(laravel_rust_oauth::connections_of(&ada).await?.is_empty());
+    assert_eq!(Grant::query().count().await?, 1);
+
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    exchange(&app, &client, &code).await.assert_ok();
+    let newest = Grant::query()
+        .order_by(Grant::id.desc())
+        .first()
+        .await?
+        .unwrap_or_else(|| unreachable!("Ada connected again"));
+    let listed = app
+        .get("/oauth/connections")
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await
+        .json();
+    assert_eq!(listed.as_array().map(Vec::len), Some(1));
+    assert_eq!(listed[0]["id"], newest.id);
+    assert_eq!(laravel_rust_oauth::connections_of(&ada).await?.len(), 1);
+
+    Ok(())
+}
+
+// The columns keep microseconds, the clock nanoseconds: an agent connected at the moment of the change still refreshes,
+// so it stays listed.
+#[laravel::test(app = common::create)]
+async fn an_agent_connected_at_the_moment_the_credentials_changed_stays_listed(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut ada = User::named("Ada").await?;
+    let client = agent().await?;
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    exchange(&app, &client, &code).await.assert_ok();
+    let given = Grant::query().first().await?.map(|grant| grant.created_at);
+    update!(ada {
+        credentials_changed_at: given
+    })
+    .await?;
+
+    assert_eq!(laravel_rust_oauth::connections_of(&ada).await?.len(), 1);
 
     Ok(())
 }

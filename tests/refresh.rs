@@ -3,6 +3,7 @@ mod common;
 use common::{User, agent, consent, exchange, token};
 use laravel::testing::prelude::*;
 use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
+use laravel_rust_oauth::events::{GrantRevoked, RevokedBecause};
 use laravel_rust_oauth::{Client, Grant};
 use serde_json::{Value, json};
 
@@ -221,11 +222,13 @@ async fn a_grant_given_before_the_credentials_changed_gives_no_new_token(app: Ap
         credentials_changed_at: Some(laravel::now().timestamp())
     })
     .await?;
+    let events = laravel::event::fake().only::<GrantRevoked>();
 
     let refused = refresh(&app, &client, &first["refresh_token"], None).await;
     refused.assert_status(400);
     assert_eq!(refused.json()["error"], "invalid_grant");
     assert_eq!(Grant::query().count().await?, 0);
+    events.assert_dispatched_where::<GrantRevoked>(|event| event.reason == RevokedBecause::CredentialsChanged);
     app.get("/mcp")
         .token(first["access_token"].as_str().unwrap_or_default())
         .await

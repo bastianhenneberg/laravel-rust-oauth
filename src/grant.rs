@@ -195,7 +195,8 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             id: code.holder_id,
         };
         // Asked again here: several pages answered at once each passed the count before any of them was exchanged.
-        if Grant::count_lasting(&holder).await? >= settings.max_grants_per_holder {
+        let valid_since = (holders.people_valid_since)(holder.clone()).await?;
+        if Grant::count_lasting(&holder, valid_since).await? >= settings.max_grants_per_holder {
             return Ok(Err(OAuthError::InvalidGrant));
         }
         let scopes = scope::from_names(&code.scopes.0, &settings);
@@ -473,25 +474,27 @@ impl Grant {
         }
     }
 
-    /// The grants `holder` gave, newest first.
-    pub(crate) async fn given_by(holder: &Holder) -> laravel::Result<Vec<Self>> {
-        Grant::query()
-            .filter(Grant::holder_type.eq(holder.kind.as_str()))
-            .filter(Grant::holder_id.eq(holder.id))
-            .filter(Grant::expires_at.gt(laravel::now().timestamp()))
+    /// The grants `holder` gave that still last, newest first.
+    pub(crate) async fn given_by(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<Vec<Self>> {
+        Self::lasting(holder, valid_since)
             .order_by(Grant::id.desc())
             .get()
             .await
     }
 
     /// How many grants `holder` gave that still last.
-    pub(crate) async fn count_lasting(holder: &Holder) -> laravel::Result<u64> {
+    pub(crate) async fn count_lasting(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<u64> {
+        Self::lasting(holder, valid_since).count().await
+    }
+
+    /// The grants of `holder` that neither expired nor were given before `valid_since`, when its credentials last
+    /// changed: those give no token any more, and the first refresh ends them.
+    fn lasting(holder: &Holder, valid_since: Option<Timestamp>) -> db::Builder<Self> {
         Grant::query()
             .filter(Grant::holder_type.eq(holder.kind.as_str()))
             .filter(Grant::holder_id.eq(holder.id))
             .filter(Grant::expires_at.gt(laravel::now().timestamp()))
-            .count()
-            .await
+            .when_some(valid_since, |query, since| query.filter(Grant::created_at.ge(since)))
     }
 
     /// Ends the grant before its time: its refresh tokens and its access token stop working at once, told as

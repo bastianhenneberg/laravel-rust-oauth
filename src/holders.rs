@@ -16,6 +16,8 @@ type Boxed<'a, T> = Pin<Box<dyn Future<Output = laravel::Result<T>> + Send + 'a>
 pub(crate) struct Person {
     pub(crate) holder: Holder,
     pub(crate) grantable: Vec<Ability>,
+    /// When their credentials last changed, such as at a new password: what they gave before gives no token.
+    pub(crate) tokens_valid_since: Option<Timestamp>,
 }
 
 /// An access token to issue: for which client, what, for which resource and how long.
@@ -54,6 +56,9 @@ pub(crate) type Issuer = fn(Holder, Issue) -> Boxed<'static, Result<Issued, Refu
 /// Whether there is a holder stored as kind and key, of the type that knows it.
 pub(crate) type Finder = fn(Holder) -> Boxed<'static, bool>;
 
+/// When the credentials of the holder stored as kind and key last changed; `None` for one that isn't found.
+pub(crate) type ValidSince = fn(Holder) -> Boxed<'static, Option<Timestamp>>;
+
 /// The functions that know the holders of clients acting on their own.
 #[derive(Clone, Copy)]
 pub(crate) struct Services {
@@ -70,6 +75,8 @@ pub(crate) struct Holders {
     pub(crate) signed_in: for<'a> fn(&'a Request, &'a [Ability]) -> Boxed<'a, Option<Person>>,
     /// Issues for people, who consented in the browser.
     pub(crate) people: Issuer,
+    /// When a person's credentials last changed.
+    pub(crate) people_valid_since: ValidSince,
     /// The holders of clients acting on their own, when the application has any.
     pub(crate) services: Option<Services>,
 }
@@ -87,6 +94,7 @@ impl Holders {
         Self {
             signed_in: |request, scopes| Box::pin(signed_in::<U>(request, scopes)),
             people: |holder, issue| Box::pin(issue_for::<U>(holder, issue)),
+            people_valid_since: |holder| Box::pin(valid_since::<U>(holder)),
             services: None,
         }
     }
@@ -117,6 +125,7 @@ async fn signed_in<U: HasApiTokens + Authenticatable>(
     Ok(Some(Person {
         holder: Holder::of(&user)?,
         grantable: grantable(&user, scopes).await?,
+        tokens_valid_since: user.tokens_valid_since().await?,
     }))
 }
 
@@ -135,6 +144,16 @@ async fn exists<H: HasApiTokens>(holder: Holder) -> laravel::Result<bool> {
     Ok(H::find_token_holder(&holder.kind, key)
         .await?
         .is_some_and(|found| found.holder_kind() == holder.kind))
+}
+
+async fn valid_since<H: HasApiTokens>(holder: Holder) -> laravel::Result<Option<Timestamp>> {
+    let Ok(key) = H::Key::try_from(holder.id) else {
+        return Ok(None);
+    };
+    match H::find_token_holder(&holder.kind, key).await? {
+        Some(found) if Holder::of(&found)? == holder => found.tokens_valid_since().await,
+        _ => Ok(None),
+    }
 }
 
 async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Result<Issued, Refused>> {

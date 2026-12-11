@@ -25,15 +25,15 @@ use serde::Serialize;
 use crate::client::{Client, ClientKind};
 use crate::events::RevokedBecause;
 use crate::grant::Grant;
-use crate::holders::{Holder, Holders};
+use crate::holders::{Holder, Holders, Person};
 use crate::settings::Settings;
 
-/// The signed-in person, as grants name them.
-async fn signed_in(request: &Request) -> laravel::Result<Holder> {
+/// The signed-in person.
+async fn signed_in(request: &Request) -> laravel::Result<Person> {
     let holders = *laravel::resolve::<Holders>().await?;
     let person = (holders.signed_in)(request, &[]).await?;
 
-    person.map(|person| person.holder).ok_or_else(|| laravel::abort(401))
+    person.ok_or_else(|| laravel::abort(401))
 }
 
 /// An agent a holder connected: a grant with its client's name.
@@ -92,13 +92,14 @@ struct ConnectionsPage {
     limit: u64,
 }
 
-/// The agents `holder` connected, newest first, in two queries whatever their number.
+/// The agents `holder` connected, newest first, in two queries whatever their number, without those connected before
+/// its [`tokens_valid_since`](HasApiTokens::tokens_valid_since): they get no token any more.
 ///
 /// # Errors
 ///
 /// When the grants or their clients can't be read, or `holder` has no stored key.
 pub async fn connections_of<H: HasApiTokens>(holder: &H) -> laravel::Result<Vec<Connection>> {
-    connected(&Holder::of(holder)?).await
+    connected(&Holder::of(holder)?, holder.tokens_valid_since().await?).await
 }
 
 /// Ends the grant `id` of `holder` with its tokens, as the page's button does; `false` when `holder` has no grant
@@ -122,9 +123,9 @@ pub async fn disconnect<H: HasApiTokens>(holder: &H, id: i64) -> laravel::Result
     Ok(true)
 }
 
-async fn connected(holder: &Holder) -> laravel::Result<Vec<Connection>> {
+async fn connected(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<Vec<Connection>> {
     let settings = laravel::resolve::<Settings>().await?;
-    let grants = Grant::given_by(holder).await?;
+    let grants = Grant::given_by(holder, valid_since).await?;
     let client_ids: Vec<i64> = grants.iter().map(|grant| grant.oauth_client_id).collect();
     let clients: HashMap<i64, Client> = Client::query()
         .filter(Client::id.is_in(&client_ids))
@@ -163,8 +164,8 @@ async fn connected(holder: &Holder) -> laravel::Result<Vec<Connection>> {
 
 /// `GET /oauth/connections`: the agents the signed-in person connected, newest first.
 pub async fn index(request: Request) -> laravel::Result<Response> {
-    let holder = signed_in(&request).await?;
-    let connections = connected(&holder)
+    let person = signed_in(&request).await?;
+    let connections = connected(&person.holder, person.tokens_valid_since)
         .await?
         .into_iter()
         .map(|connection| {
@@ -192,8 +193,8 @@ pub async fn index(request: Request) -> laravel::Result<Response> {
 /// `DELETE /oauth/connections/{grant}`: ends one of the signed-in person's grants, with its tokens. Another's answers
 /// `404`.
 pub async fn destroy(grant: Grant, request: Request) -> laravel::Result<Response> {
-    let holder = signed_in(&request).await?;
-    laravel::abort_unless(grant.holder() == holder, 404)?;
+    let person = signed_in(&request).await?;
+    laravel::abort_unless(grant.holder() == person.holder, 404)?;
     grant.revoke(RevokedBecause::Revoked).await?;
 
     #[cfg(feature = "ui")]

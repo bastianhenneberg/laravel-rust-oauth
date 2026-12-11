@@ -313,6 +313,39 @@ async fn a_person_connects_as_many_agents_as_allowed_beside_their_own_tokens(app
     Ok(())
 }
 
+// What was given before the credentials changed gives no token, so it takes no place of a new agent.
+#[laravel::test(app = common::create)]
+async fn agents_connected_before_the_credentials_changed_leave_room_for_new_ones(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut ada = User::named("Ada").await?;
+    let client = agent().await?;
+    for _ in 0..3 {
+        let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+        exchange(&app, &client, &code).await.assert_ok();
+    }
+    update!(ada {
+        credentials_changed_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    for _ in 0..3 {
+        let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+        exchange(&app, &client, &code).await.assert_ok();
+    }
+    assert_eq!(Grant::query().count().await?, 6);
+    let page = ask(&app, &ada, &authorization(&client, "notes")).await;
+    app.post("/oauth/authorize")
+        .acting_as(&ada)
+        .with_cookies_from(&page)
+        .json(json!({ "authorization": page.json()["authorization"], "scopes": ["notes"] }))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("errors.scopes.0", TOO_MANY_GRANTS);
+
+    Ok(())
+}
+
 #[laravel::test(app = common::create)]
 async fn a_request_waits_half_an_hour_for_the_persons_answer(app: Application) -> laravel::Result<()> {
     let ada = User::named("Ada").await?;

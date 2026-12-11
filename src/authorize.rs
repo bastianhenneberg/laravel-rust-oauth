@@ -199,9 +199,9 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
             asked_at: laravel::now().timestamp(),
         },
     );
-    let page = ShownConsent::new(authorization, &client, redirect_uri, &scopes, &person, &settings)?;
+    let consent = ShownConsent::new(authorization, &client, redirect_uri, &scopes, &person, &settings)?;
 
-    Ok(consent(&request, page)
+    Ok(show_consent(&request, consent)
         .with_header(CACHE_CONTROL, "no-store")
         .with_header(X_FRAME_OPTIONS, "DENY"))
 }
@@ -267,7 +267,7 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
     if scopes.is_empty() {
         invalid!(scopes => SCOPES_REQUIRED);
     }
-    if Grant::count_lasting(&person.holder).await? >= settings.max_grants_per_holder {
+    if Grant::count_lasting(&person.holder, person.tokens_valid_since).await? >= settings.max_grants_per_holder {
         invalid!(scopes => TOO_MANY_GRANTS);
     }
 
@@ -494,7 +494,7 @@ impl ShownConsent {
     }
 }
 
-fn consent(request: &Request, consent: ShownConsent) -> Response {
+fn show_consent(request: &Request, consent: ShownConsent) -> Response {
     #[cfg(feature = "ui")]
     if !request.wants_json() {
         return ShowPage { consent }.render().into_response();

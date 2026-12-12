@@ -2,13 +2,13 @@
 //! JSON Web Token the client signs with a key whose public half it publishes at the `jwks_uri` of its metadata
 //! document.
 //!
-//! What is checked, as RFC 8725 and RFC 10070 (draft-ietf-oauth-rfc7523bis) ask: the algorithm is one of [`SIGNING_ALGS`], never
-//! `none` or a shared secret; `iss` and `sub` are the client; `aud` is this server's issuer identifier alone, so an
-//! assertion made for another server is useless here; it expires within five minutes; and its `jti` is used once.
-//! The keys are fetched as the document is, from public addresses alone, at most 64 KiB, and kept for as long as the
-//! client's server says, between five minutes and a day. When none of them verifies an assertion, they are fetched
-//! again, as the client may have added a key since. Every fetch counts, the first and one that fails as well: a
-//! client's keys are fetched at most once a minute, whatever its `jwks_uri` answers.
+//! What is checked, as RFC 8725 and RFC 10070 (draft-ietf-oauth-rfc7523bis) ask: the algorithm is one of
+//! [`SIGNING_ALGS`], never `none` or a shared secret; `iss` and `sub` are the client; `aud` is this server's issuer
+//! identifier alone, so an assertion made for another server is useless here; it expires within five minutes; and its
+//! `jti` is used once. The keys are fetched as the document is, from public addresses alone, at most 64 KiB, and kept
+//! for as long as the client's server says, between five minutes and a day. When none of them verifies an assertion,
+//! they are fetched again, as the client may have added a key since. Every fetch counts, the first and one that fails
+//! as well: the key set at one `jwks_uri` is fetched at most once a minute, whatever it answers.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -192,7 +192,7 @@ fn checked_claims(claims: &Claims, client_id: &str, issuer: &str, now: i64) -> R
     let Some(expires) = claims.exp else {
         return Err("it doesn't expire");
     };
-    if expires + LEEWAY_SECONDS < now {
+    if expires.saturating_add(LEEWAY_SECONDS) < now {
         return Err("it expired");
     }
     if expires > now + LONGEST_LIFETIME_SECONDS + LEEWAY_SECONDS {
@@ -248,10 +248,16 @@ fn signs(assertion: &Assertion<'_>, keys: &[Jwk]) -> bool {
         .filter(|key| is_of_type_for(key, alg));
     let named = match &assertion.header.kid {
         Some(kid) => fitting.find(|key| key.kid.as_ref() == Some(kid)),
-        None => fitting.next().filter(|_| fitting.next().is_none()),
+        None => the_only(fitting),
     };
 
     named.is_some_and(|key| verifies(key, alg, assertion.signed.as_bytes(), &assertion.signature))
+}
+
+/// The one item of `items`, none when there are none or several.
+fn the_only<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
+    let first = items.next()?;
+    items.next().is_none().then_some(first)
 }
 
 /// Whether `key` is of the type and curve `alg` signs with (RFC 7518 §6, RFC 8037 §2).

@@ -272,6 +272,7 @@ async fn an_assertion_that_doesnt_hold_is_refused(app: Application) -> laravel::
         key.assertion("k1", |claims| claims["sub"] = json!("someone")),
         key.assertion("k1", |claims| claims["exp"] = json!(now - 120)),
         key.assertion("k1", |claims| claims["exp"] = json!(now + 3600)),
+        key.assertion("k1", |claims| claims["exp"] = json!(i64::MAX)),
         key.assertion("k1", |claims| claims["exp"] = Value::Null),
         key.assertion("k1", |claims| claims["jti"] = Value::Null),
         // Signed by a key that isn't the client's, under the name of its own.

@@ -4,6 +4,49 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.5.0 – 2026-12-12
+
+### Added
+
+- `private_key_jwt` (RFC 7523) for agents that describe themselves by a metadata document, as ChatGPT does. A document
+  that offers it and names an HTTPS `jwks_uri` on a public address, with `token_endpoint_auth_signing_alg` RS256, PS256,
+  ES256 or EdDSA or none named, signs its requests to the token and revocation endpoints with a JWT. Checked: the
+  algorithm, never `none` or a shared-key one, no `crit` header, and a `typ`, if there is one, of a JWT or a client
+  assertion, never another kind of token such as `at+jwt` (RFC 8725); `iss` and `sub` are the agent; `aud` is
+  this server's issuer alone (RFC 10070); `exp` at most five minutes ahead, `nbf` and `iat` not in the future, with a
+  minute's leeway; a `jti` works once, remembered in the cache until the assertion expires. The signature is checked
+  with ring, by the key the assertion names with `kid`, or without one by the set's only key for its algorithm, so
+  that an assertion costs a single check; a key that is for encryption (`use`) or names another `alg` signs nothing.
+- An agent's key set is fetched as its document is: over HTTPS from public addresses only, without redirects, at most
+  64 KiB in 5 seconds, as `application/json` or `application/jwk-set+json`. It is kept as its `Cache-Control` says,
+  between five minutes and a day, an hour without one; a key the set doesn't hold fetches it once more. Every fetch
+  counts, the first and one that fails as well, so the key set at one `jwks_uri` is fetched at most once a minute,
+  whatever it answers.
+- The metadata names `private_key_jwt` among the methods of both endpoints, and the algorithms it checks in
+  `token_endpoint_auth_signing_alg_values_supported` and `revocation_endpoint_auth_signing_alg_values_supported`.
+
+### Changed
+
+- A document that offers only `private_key_jwt`, with keys this server fetches, is no longer refused: the agent must
+  sign every request. One that offers `none` as well may leave the assertion out; one it sends must hold. A document
+  that offers `private_key_jwt` without such keys still needs `none`.
+
+### Fixed
+
+- The error for a redirect URI that isn't allowed names every loopback host an HTTP address may use, `127.0.0.1` and
+  `[::1]` as well as `localhost` (RFC 8252 §7.3), as the check has always accepted them; it named `localhost` alone.
+
+### Upgrading
+
+- Run `laravel migrate`: `oauth_clients` gets the columns `jwks_uri` and `requires_assertion`.
+- Replays are caught through the cache. With several servers, give the application a cache they share, such as the
+  database or Redis.
+
+### Semver
+
+A minor release: the package brings a migration the application has to run, and a document that offers only
+`private_key_jwt` is served instead of refused. Every function of the package and its signature stay.
+
 ## 0.4.5 – 2026-12-12
 
 ### Fixed

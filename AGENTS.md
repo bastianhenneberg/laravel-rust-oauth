@@ -63,7 +63,7 @@ When skills disagree, the Laravel for Rust skills win for anything the framework
 - The package knows nothing of an application's roles or login: who may give which scope, the application answers
   through `HasApiTokens` of laravel-rust-api-tokens; who is signed in, through its session guard.
 - The pages import nothing of an application but its shadcn/ui components at `@/components/ui`; the table is handed
-  in. Colours and sizes come only from the theme's variables.
+  in. Colors and sizes come only from the theme's variables.
 - `laravel oauth:ui` replaces and removes only files with its header line, and stops at files of the application's
   own and at symbolic links before it writes anything.
 - Every new dependency is justified (license, maintenance, why the framework doesn't cover it) in a comment next to

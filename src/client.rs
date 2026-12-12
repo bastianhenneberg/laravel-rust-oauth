@@ -22,7 +22,7 @@ use crate::holders::Holder;
 use crate::messages::{CLIENT_NAME_INVALID, REDIRECT_URI_INVALID, REDIRECT_URIS_REQUIRED};
 use crate::secret::{self, PlainSecret, SecretHash};
 
-/// How a client secret begins, so secret scanners recognise one.
+/// How a client secret begins, so secret scanners recognize one.
 const SECRET_PREFIX: &str = "oauth_cs_";
 
 /// The longest name a client may have.

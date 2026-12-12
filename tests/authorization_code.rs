@@ -584,6 +584,8 @@ async fn a_code_that_comes_back_ends_what_it_gave(app: Application) -> laravel::
 
 #[laravel::test(app = common::create)]
 async fn an_unknown_client_at_the_token_endpoint_is_refused_and_counted(app: Application) -> laravel::Result<()> {
+    // The budget refills as time goes by: a slow run would get a try back before the last one.
+    app.freeze_time();
     for _ in 0..30 {
         let answer = token(
             &app,
@@ -615,6 +617,8 @@ async fn an_unknown_client_at_the_token_endpoint_is_refused_and_counted(app: App
 /// as at the token endpoint.
 #[laravel::test(app = common::create)]
 async fn an_ipv6_client_at_the_revocation_endpoint_counts_by_its_64(app: Application) -> laravel::Result<()> {
+    // The budget refills as time goes by: a slow run would get a try back before the last one.
+    app.freeze_time();
     let unknown = [("token", "oauth_rt_x"), ("client_id", "oauth_nobody")];
     for host in 0..30 {
         app.post("/oauth/revoke")
@@ -641,6 +645,8 @@ async fn an_ipv6_client_at_the_revocation_endpoint_counts_by_its_64(app: Applica
 /// One IPv6 client: a provider hands it a whole /64, so the addresses in it count together.
 #[laravel::test(app = common::create)]
 async fn an_ipv6_client_at_the_token_endpoint_counts_by_its_64(app: Application) -> laravel::Result<()> {
+    // The budget refills as time goes by: a slow run would get a try back before the last one.
+    app.freeze_time();
     let unknown = [
         ("grant_type", "authorization_code"),
         ("code", "x"),

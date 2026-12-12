@@ -96,18 +96,36 @@ impl Signer {
 
     /// An assertion as the client makes it for this server, with `kid`, changed by `changed`.
     fn assertion(&self, kid: &str, changed: impl FnOnce(&mut Value)) -> String {
-        let now = laravel::now().timestamp().as_second();
-        let mut claims = json!({
-            "iss": CLIENT_ID,
-            "sub": CLIENT_ID,
-            "aud": ISSUER,
-            "exp": now + 60,
-            "iat": now,
-            "jti": laravel::str::random(24),
-        });
+        let mut claims = claims();
         changed(&mut claims);
         self.sign(&json!({ "alg": self.alg(), "kid": kid, "typ": "JWT" }), &claims)
     }
+
+    /// An assertion as the client makes it for this server, naming no key.
+    fn unnamed_assertion(&self) -> String {
+        self.sign(&json!({ "alg": self.alg() }), &claims())
+    }
+}
+
+/// The claims of an assertion for this server, made now.
+fn claims() -> Value {
+    let now = laravel::now().timestamp().as_second();
+    json!({
+        "iss": CLIENT_ID,
+        "sub": CLIENT_ID,
+        "aud": ISSUER,
+        "exp": now + 60,
+        "iat": now,
+        "jti": laravel::str::random(24),
+    })
+}
+
+/// The form fields that authenticate with `assertion`.
+fn signed(assertion: &str) -> [(&'static str, &str); 2] {
+    [
+        ("client_assertion_type", ASSERTION_TYPE),
+        ("client_assertion", assertion),
+    ]
 }
 
 fn document(offered: &Value) -> Value {
@@ -265,6 +283,8 @@ async fn an_assertion_that_doesnt_hold_is_refused(app: Application) -> laravel::
             part(claims.clone())
         ),
         key.sign(&json!({ "alg": "ES256", "kid": "k1", "crit": ["exp"] }), &claims),
+        // Signed by the client, but as another kind of token, such as an access token.
+        key.sign(&json!({ "alg": "ES256", "kid": "k1", "typ": "at+jwt" }), &claims),
         "not.a.jwt".to_owned(),
     ] {
         let signed = [
@@ -355,7 +375,9 @@ async fn an_agent_that_offers_both_may_sign_with_rsa_ed25519_or_not_at_all(app: 
 }
 
 #[laravel::test(app = common::create)]
-async fn a_key_the_client_added_is_fetched_at_once_but_at_most_once_a_minute(app: Application) -> laravel::Result<()> {
+async fn a_key_the_client_added_is_fetched_once_a_minute_passed_since_the_last_fetch(
+    app: Application,
+) -> laravel::Result<()> {
     let old = Signer::ec();
     let new = Signer::ec();
     let http = client::fake()
@@ -372,43 +394,29 @@ async fn a_key_the_client_added_is_fetched_at_once_but_at_most_once_a_minute(app
         );
     code(&app).await?;
     let fetched = || http.sent().iter().filter(|sent| sent.url() == JWKS_URI).count();
-    let signed_by = |key: &Signer, kid: &str| key.assertion(kid, |_| {});
 
-    for assertion in [signed_by(&old, "old"), signed_by(&new, "new")] {
-        revoke(
-            &app,
-            &[
-                ("client_assertion_type", ASSERTION_TYPE),
-                ("client_assertion", assertion.as_str()),
-            ],
-        )
-        .await
-        .assert_ok();
-    }
+    revoke(&app, &signed(&old.assertion("old", |_| {}))).await.assert_ok();
+    refused(&revoke(&app, &signed(&new.assertion("new", |_| {}))).await);
+    assert_eq!(fetched(), 1);
+    app.travel(61.seconds());
+    revoke(&app, &signed(&new.assertion("new", |_| {}))).await.assert_ok();
+    revoke(&app, &signed(&old.assertion("old", |_| {}))).await.assert_ok();
     assert_eq!(fetched(), 2);
-    let unknown = Signer::ec().assertion("unknown", |_| {});
-    let credentials = [
-        ("client_assertion_type", ASSERTION_TYPE),
-        ("client_assertion", unknown.as_str()),
-    ];
-    refused(&revoke(&app, &credentials).await);
+    refused(&revoke(&app, &signed(&Signer::ec().assertion("unknown", |_| {}))).await);
     assert_eq!(fetched(), 2);
     app.travel(61.seconds());
-    let unknown = Signer::ec().assertion("unknown", |_| {});
-    let credentials = [
-        ("client_assertion_type", ASSERTION_TYPE),
-        ("client_assertion", unknown.as_str()),
-    ];
-    refused(&revoke(&app, &credentials).await);
+    refused(&revoke(&app, &signed(&Signer::ec().assertion("unknown", |_| {}))).await);
     assert_eq!(fetched(), 3);
 
     Ok(())
 }
 
+// A key set that is missing, isn't JSON or is too large is fetched no more often than one that works: once a minute,
+// the first time included, so that a client can't make this server call its `jwks_uri` with every request.
 #[laravel::test(app = common::create)]
-async fn a_key_set_that_isnt_one_verifies_nothing(app: Application) -> laravel::Result<()> {
+async fn a_key_set_that_cant_be_used_is_fetched_at_most_once_a_minute(app: Application) -> laravel::Result<()> {
     let key = Signer::ec();
-    let _http = client::fake()
+    let http = client::fake()
         .with(
             "agent.example.com/oauth/client.json",
             document(&json!(["private_key_jwt"])),
@@ -416,6 +424,7 @@ async fn a_key_set_that_isnt_one_verifies_nothing(app: Application) -> laravel::
         .with(
             "agent.example.com/oauth/jwks.json",
             client::sequence()
+                .push(client::response().status(404).body("gone"))
                 .push(
                     client::response()
                         .header("content-type", "text/html")
@@ -425,23 +434,61 @@ async fn a_key_set_that_isnt_one_verifies_nothing(app: Application) -> laravel::
                     client::response()
                         .header("content-type", "application/json")
                         .body(format!(r#"{{"keys":[],"x":"{}"}}"#, "a".repeat(70 * 1024))),
-                ),
+                )
+                .push(key_set(&[key.jwk("k1")])),
+        );
+    code(&app).await?;
+    let fetched = || http.sent().iter().filter(|sent| sent.url() == JWKS_URI).count();
+
+    for times in 1..=3 {
+        for _ in 0..3 {
+            refused(&revoke(&app, &signed(&key.assertion("k1", |_| {}))).await);
+        }
+        assert_eq!(fetched(), times);
+        app.travel(61.seconds());
+    }
+    revoke(&app, &signed(&key.assertion("k1", |_| {}))).await.assert_ok();
+    assert_eq!(fetched(), 4);
+
+    Ok(())
+}
+
+// Only a key for signatures, with the assertion's algorithm if it names one, verifies it; without a key ID, only the
+// one key of its type, so that an assertion costs a single check of a signature.
+#[laravel::test(app = common::create)]
+async fn only_the_key_named_or_alone_for_signing_with_the_algorithm_verifies(app: Application) -> laravel::Result<()> {
+    let rsa = Signer::rsa("RS256");
+    let encrypting = Signer::ec();
+    let first = Signer::ec();
+    let second = Signer::ec();
+    let mut rsa_key = rsa.jwk("rsa");
+    rsa_key["alg"] = json!("RS256");
+    let mut encryption_key = encrypting.jwk("enc");
+    encryption_key["use"] = json!("enc");
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with(
+            "agent.example.com/oauth/jwks.json",
+            key_set(&[rsa_key, encryption_key, first.jwk("first"), second.jwk("second")]),
         );
     code(&app).await?;
 
-    for _ in 0..2 {
-        let assertion = key.assertion("k1", |_| {});
-        refused(
-            &revoke(
-                &app,
-                &[
-                    ("client_assertion_type", ASSERTION_TYPE),
-                    ("client_assertion", assertion.as_str()),
-                ],
-            )
-            .await,
-        );
-        app.travel(61.seconds());
+    for assertion in [
+        Signer::rsa("PS256").assertion("rsa", |_| {}),
+        encrypting.assertion("enc", |_| {}),
+        first.unnamed_assertion(),
+    ] {
+        refused(&revoke(&app, &signed(&assertion)).await);
+    }
+    for assertion in [
+        first.assertion("first", |_| {}),
+        second.assertion("second", |_| {}),
+        rsa.unnamed_assertion(),
+    ] {
+        revoke(&app, &signed(&assertion)).await.assert_ok();
     }
 
     Ok(())

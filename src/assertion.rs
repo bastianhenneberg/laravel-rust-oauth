@@ -7,7 +7,8 @@
 //! assertion made for another server is useless here; it expires within five minutes; and its `jti` is used once.
 //! The keys are fetched as the document is, from public addresses alone, at most 64 KiB, and kept for as long as the
 //! client's server says, between five minutes and a day. When none of them verifies an assertion, they are fetched
-//! again, at most once a minute, as the client may have added a key since.
+//! again, as the client may have added a key since. Every fetch counts, the first and one that fails as well: a
+//! client's keys are fetched at most once a minute, whatever its `jwks_uri` answers.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -59,6 +60,7 @@ pub(crate) struct Assertion<'a> {
 struct Header {
     alg: String,
     kid: Option<String>,
+    typ: Option<String>,
     crit: Option<serde_json::Value>,
 }
 
@@ -81,7 +83,7 @@ enum Audience {
 }
 
 /// A public key as a JSON Web Key (RFC 7517 §4), with the members the algorithms above need.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Jwk {
     kty: Option<String>,
     kid: Option<String>,
@@ -145,6 +147,9 @@ pub(crate) async fn verify(assertion: &Assertion<'_>, client: &Client) -> larave
     if assertion.header.crit.is_some() {
         return Ok(Err("its header names extensions this server doesn't know"));
     }
+    if !assertion.header.typ.as_deref().is_none_or(is_assertion_type) {
+        return Ok(Err("its typ names another kind of token"));
+    }
     let now = laravel::now().timestamp().as_second();
     let expires = match checked_claims(&assertion.claims, &client.client_id, &issuer(), now) {
         Ok(expires) => expires,
@@ -161,6 +166,14 @@ pub(crate) async fn verify(assertion: &Assertion<'_>, client: &Client) -> larave
     }
 
     Ok(Ok(()))
+}
+
+/// Whether a header's `typ` may name a client assertion: a JSON Web Token as such, or one for client authentication
+/// (RFC 10070). Any other kind, such as an access token's `at+jwt`, was made for something else (RFC 8725 §3.11).
+fn is_assertion_type(typ: &str) -> bool {
+    let typ = typ.to_ascii_lowercase();
+    let typ = typ.strip_prefix("application/").unwrap_or(&typ);
+    matches!(typ, "jwt" | "client-authentication+jwt")
 }
 
 /// The claims an assertion of `client_id` for the server `issuer` must make at `now`; when it expires, if it does.
@@ -200,39 +213,62 @@ fn checked_claims(claims: &Claims, client_id: &str, issuer: &str, now: i64) -> R
     Ok(expires)
 }
 
-/// Whether a key at `jwks_uri` verifies the assertion's signature. When none of those kept does, the set is fetched
-/// again, at most once a minute: the client may have added a key since.
+/// Whether a key at `jwks_uri` verifies the assertion's signature. When none of those kept does, or none are kept, the
+/// set is fetched, at most once a minute: the client may have added a key since.
 async fn is_signed(assertion: &Assertion<'_>, jwks_uri: &str) -> laravel::Result<bool> {
-    if key_set(jwks_uri, false)
+    let kept_under = format!("oauth:jwks:{}", sha256_hex(jwks_uri));
+    if cache::get::<Vec<Jwk>>(&kept_under)
         .await?
         .is_some_and(|keys| signs(assertion, &keys))
     {
         return Ok(true);
     }
-    if !may_fetch_again(jwks_uri).await? {
+    let fetched = format!("oauth:jwks-fetched:{}", sha256_hex(jwks_uri));
+    if !cache::add(&fetched, true, FETCH_AGAIN_AFTER).await? {
         return Ok(false);
     }
+    let Some((keys, kept)) = fetch(jwks_uri).await else {
+        return Ok(false);
+    };
+    let signed = signs(assertion, &keys);
+    cache::put(&kept_under, &keys, kept).await?;
 
-    Ok(key_set(jwks_uri, true)
-        .await?
-        .is_some_and(|keys| signs(assertion, &keys)))
+    Ok(signed)
 }
 
-/// Whether one of `keys` that may sign with the assertion's algorithm, and has the key ID it names, verifies it.
+/// Whether the key the assertion names verifies it: of the keys that may sign with its algorithm and are of the type
+/// it needs, the one with its key ID, or without a key ID the only one. A set with several such keys needs the key ID,
+/// so that an assertion costs one check of a signature, not one for each key.
 fn signs(assertion: &Assertion<'_>, keys: &[Jwk]) -> bool {
     let alg = assertion.header.alg.as_str();
-    keys.iter()
+    let mut fitting = keys
+        .iter()
         .filter(|key| key.usage.as_deref().is_none_or(|usage| usage == "sig"))
         .filter(|key| key.alg.as_deref().is_none_or(|own| own == alg))
-        .filter(|key| assertion.header.kid.is_none() || key.kid == assertion.header.kid)
-        .any(|key| verifies(key, alg, assertion.signed.as_bytes(), &assertion.signature))
+        .filter(|key| is_of_type_for(key, alg));
+    let named = match &assertion.header.kid {
+        Some(kid) => fitting.find(|key| key.kid.as_ref() == Some(kid)),
+        None => fitting.next().filter(|_| fitting.next().is_none()),
+    };
+
+    named.is_some_and(|key| verifies(key, alg, assertion.signed.as_bytes(), &assertion.signature))
 }
 
-/// Whether `key` verifies `signature` over `signed` with `alg`.
+/// Whether `key` is of the type and curve `alg` signs with (RFC 7518 §6, RFC 8037 §2).
+fn is_of_type_for(key: &Jwk, alg: &str) -> bool {
+    matches!(
+        (alg, key.kty.as_deref(), key.crv.as_deref()),
+        ("RS256" | "PS256", Some("RSA"), _)
+            | ("ES256", Some("EC"), Some("P-256"))
+            | ("EdDSA", Some("OKP"), Some("Ed25519"))
+    )
+}
+
+/// Whether `key`, of the type `alg` needs, verifies `signature` over `signed` with `alg`.
 fn verifies(key: &Jwk, alg: &str, signed: &[u8], signature: &[u8]) -> bool {
     let decoded = |member: &Option<String>| member.as_deref().and_then(|text| URL_SAFE_NO_PAD.decode(text).ok());
-    match (alg, key.kty.as_deref(), key.crv.as_deref()) {
-        ("RS256" | "PS256", Some("RSA"), _) => {
+    match alg {
+        "RS256" | "PS256" => {
             let (Some(n), Some(e)) = (decoded(&key.n), decoded(&key.e)) else {
                 return false;
             };
@@ -245,7 +281,7 @@ fn verifies(key: &Jwk, alg: &str, signed: &[u8], signature: &[u8]) -> bool {
                 .verify(parameters, signed, signature)
                 .is_ok()
         }
-        ("ES256", Some("EC"), Some("P-256")) => {
+        "ES256" => {
             let (Some(x), Some(y)) = (decoded(&key.x), decoded(&key.y)) else {
                 return false;
             };
@@ -257,33 +293,13 @@ fn verifies(key: &Jwk, alg: &str, signed: &[u8], signature: &[u8]) -> bool {
                 .verify(signed, signature)
                 .is_ok()
         }
-        ("EdDSA", Some("OKP"), Some("Ed25519")) => decoded(&key.x).is_some_and(|x| {
+        "EdDSA" => decoded(&key.x).is_some_and(|x| {
             UnparsedPublicKey::new(&signature::ED25519, x)
                 .verify(signed, signature)
                 .is_ok()
         }),
         _ => false,
     }
-}
-
-/// The keys at `jwks_uri`: those kept, unless `fresh`, else fetched and kept. None when they can't be fetched.
-async fn key_set(jwks_uri: &str, fresh: bool) -> laravel::Result<Option<Vec<Jwk>>> {
-    let kept_under = format!("oauth:jwks:{}", sha256_hex(jwks_uri));
-    if !fresh && let Some(keys) = cache::get::<Vec<Jwk>>(&kept_under).await? {
-        return Ok(Some(keys));
-    }
-    let Some((keys, kept)) = fetch(jwks_uri).await else {
-        return Ok(None);
-    };
-    cache::put(&kept_under, &keys, kept).await?;
-
-    Ok(Some(keys))
-}
-
-/// Whether the key set at `jwks_uri` may be fetched again now, once a minute at most.
-async fn may_fetch_again(jwks_uri: &str) -> laravel::Result<bool> {
-    let fetched = format!("oauth:jwks-fetched:{}", sha256_hex(jwks_uri));
-    cache::add(&fetched, true, FETCH_AGAIN_AFTER).await
 }
 
 /// The key set at `jwks_uri`, fetched as a metadata document is, and how long to keep it.
@@ -332,7 +348,10 @@ fn kept_for(cache_control: Option<&str>) -> SignedDuration {
     cache_control
         .into_iter()
         .flat_map(|value| value.split(','))
-        .find_map(|directive| directive.trim().strip_prefix("max-age="))
+        .find_map(|directive| {
+            let (name, seconds) = directive.trim().split_once('=')?;
+            name.eq_ignore_ascii_case("max-age").then_some(seconds)
+        })
         .and_then(|seconds| seconds.trim_matches('"').parse::<i64>().ok())
         .map_or(KEYS_KEPT_BY_DEFAULT, |seconds| {
             SignedDuration::from_secs(seconds).clamp(KEYS_KEPT_AT_LEAST, KEYS_KEPT_AT_MOST)
@@ -432,11 +451,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_token_for_client_authentication_is_an_assertion() {
+        for typ in [
+            "JWT",
+            "jwt",
+            "application/jwt",
+            "client-authentication+jwt",
+            "application/client-authentication+jwt",
+        ] {
+            assert!(is_assertion_type(typ), "{typ}");
+        }
+        for typ in ["at+jwt", "application/at+jwt", "secevent+jwt", "logout+jwt", "JOSE", ""] {
+            assert!(!is_assertion_type(typ), "{typ}");
+        }
+    }
+
+    #[test]
     fn a_key_set_is_kept_as_its_server_says_within_bounds() {
         assert_eq!(kept_for(None), KEYS_KEPT_BY_DEFAULT);
         assert_eq!(kept_for(Some("public, max-age=600")), SignedDuration::from_mins(10));
         assert_eq!(kept_for(Some("max-age=5")), KEYS_KEPT_AT_LEAST);
         assert_eq!(kept_for(Some("max-age=999999")), KEYS_KEPT_AT_MOST);
         assert_eq!(kept_for(Some("no-cache")), KEYS_KEPT_BY_DEFAULT);
+        assert_eq!(kept_for(Some("Public, MAX-AGE=600")), SignedDuration::from_mins(10));
     }
 }

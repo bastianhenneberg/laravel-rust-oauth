@@ -1,0 +1,448 @@
+// A document client that proves itself with assertions it signs (`private_key_jwt`, RFC 7523): its keys come from the
+// `jwks_uri` of its document, each assertion holds for this server alone, for a short time and once.
+mod common;
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::{REDIRECT_URI, RESOURCE, User, VERIFIER, challenge, parameter, token};
+use laravel::http::client;
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use ring::rand::SystemRandom;
+use ring::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair, RsaKeyPair, RsaPublicKeyComponents};
+use serde_json::{Value, json};
+
+const CLIENT_ID: &str = "https://agent.example.com/oauth/client.json";
+const JWKS_URI: &str = "https://agent.example.com/oauth/jwks.json";
+const ISSUER: &str = "http://localhost";
+const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+/// A 2048-bit RSA key made for these tests alone, as ring can't make one.
+const RSA_KEY: &[u8] = include_bytes!("keys/rsa-2048-test-only.pk8");
+
+/// A key the client signs with, and its public half as a JSON Web Key.
+enum Signer {
+    Rsa(RsaKeyPair, &'static str),
+    Ec(EcdsaKeyPair),
+    Ed(Ed25519KeyPair),
+}
+
+impl Signer {
+    fn ec() -> Self {
+        let random = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
+        Self::Ec(
+            EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &random).unwrap(),
+        )
+    }
+
+    fn rsa(alg: &'static str) -> Self {
+        Self::Rsa(RsaKeyPair::from_pkcs8(RSA_KEY).unwrap(), alg)
+    }
+
+    fn ed() -> Self {
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+        Self::Ed(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap())
+    }
+
+    fn alg(&self) -> &'static str {
+        match self {
+            Self::Rsa(_, alg) => alg,
+            Self::Ec(_) => "ES256",
+            Self::Ed(_) => "EdDSA",
+        }
+    }
+
+    fn jwk(&self, kid: &str) -> Value {
+        let encoded = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
+        match self {
+            Self::Rsa(key, _) => {
+                let public = RsaPublicKeyComponents::<Vec<u8>>::from(key.public());
+                json!({ "kty": "RSA", "kid": kid, "use": "sig", "n": encoded(&public.n), "e": encoded(&public.e) })
+            }
+            Self::Ec(key) => {
+                let point = key.public_key().as_ref();
+                json!({ "kty": "EC", "kid": kid, "crv": "P-256", "x": encoded(&point[1..33]), "y": encoded(&point[33..]) })
+            }
+            Self::Ed(key) => {
+                json!({ "kty": "OKP", "kid": kid, "crv": "Ed25519", "x": encoded(key.public_key().as_ref()) })
+            }
+        }
+    }
+
+    /// The compact JWS of `claims` with `header`, signed.
+    fn sign(&self, header: &Value, claims: &Value) -> String {
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let random = SystemRandom::new();
+        let signature = match self {
+            Self::Rsa(key, alg) => {
+                let padding: &dyn signature::RsaEncoding = if *alg == "PS256" {
+                    &signature::RSA_PSS_SHA256
+                } else {
+                    &signature::RSA_PKCS1_SHA256
+                };
+                let mut signature = vec![0; key.public().modulus_len()];
+                key.sign(padding, &random, signed.as_bytes(), &mut signature).unwrap();
+                signature
+            }
+            Self::Ec(key) => key.sign(&random, signed.as_bytes()).unwrap().as_ref().to_vec(),
+            Self::Ed(key) => key.sign(signed.as_bytes()).as_ref().to_vec(),
+        };
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    /// An assertion as the client makes it for this server, with `kid`, changed by `changed`.
+    fn assertion(&self, kid: &str, changed: impl FnOnce(&mut Value)) -> String {
+        let now = laravel::now().timestamp().as_second();
+        let mut claims = json!({
+            "iss": CLIENT_ID,
+            "sub": CLIENT_ID,
+            "aud": ISSUER,
+            "exp": now + 60,
+            "iat": now,
+            "jti": laravel::str::random(24),
+        });
+        changed(&mut claims);
+        self.sign(&json!({ "alg": self.alg(), "kid": kid, "typ": "JWT" }), &claims)
+    }
+}
+
+fn document(offered: &Value) -> Value {
+    json!({
+        "client_id": CLIENT_ID,
+        "client_name": "Signing Agent",
+        "redirect_uris": ["http://localhost/callback"],
+        "token_endpoint_auth_methods_supported": offered,
+        "jwks_uri": JWKS_URI,
+    })
+}
+
+fn key_set(keys: &[Value]) -> client::FakeResponse {
+    client::response()
+        .header("content-type", "application/jwk-set+json")
+        .header("cache-control", "max-age=600")
+        .body(json!({ "keys": keys }).to_string())
+}
+
+/// Lets Ada consent to the agent; the code the browser brings back. The agent is known from here on.
+async fn code(app: &Application) -> laravel::Result<String> {
+    let ada = User::named("Ada").await?;
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("response_type", "code")
+        .append_pair("client_id", CLIENT_ID)
+        .append_pair("redirect_uri", REDIRECT_URI)
+        .append_pair("code_challenge", &challenge(VERIFIER))
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("scope", "notes")
+        .append_pair("resource", RESOURCE)
+        .finish();
+    let page = app
+        .get(format!("/oauth/authorize?{query}"))
+        .acting_as(&ada)
+        .header("accept", "application/json")
+        .await;
+    page.assert_ok();
+    let answer = app
+        .post("/oauth/authorize")
+        .acting_as(&ada)
+        .with_cookies_from(&page)
+        .json(json!({ "authorization": page.json()["authorization"], "scopes": ["notes"] }))
+        .await;
+    let location = answer.json()["redirect_to"].as_str().unwrap_or_default().to_owned();
+
+    Ok(parameter(&location, "code").unwrap_or_default())
+}
+
+/// Revokes nothing, as the agent authenticated by `credentials`: `200` when they hold.
+async fn revoke(app: &Application, credentials: &[(&str, &str)]) -> TestResponse {
+    app.post("/oauth/revoke")
+        .form([&[("token", "nothing")][..], credentials].concat())
+        .await
+}
+
+fn refused(answer: &TestResponse) {
+    answer.assert_status(401);
+    assert_eq!(answer.json()["error"], "invalid_client");
+}
+
+#[laravel::test(app = common::create)]
+async fn an_agent_that_only_signs_gets_and_refreshes_tokens_with_each_assertion_once(
+    app: Application,
+) -> laravel::Result<()> {
+    let key = Signer::ec();
+    let http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with("agent.example.com/oauth/jwks.json", key_set(&[key.jwk("k1")]));
+    let code = code(&app).await?;
+    let exchange = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT_URI),
+        ("code_verifier", VERIFIER),
+        ("client_id", CLIENT_ID),
+        ("resource", RESOURCE),
+    ];
+
+    // It offers nothing but signed assertions, so its client_id alone isn't enough.
+    refused(&token(&app, &exchange).await);
+    let assertion = key.assertion("k1", |_| {});
+    let signed = [
+        ("client_assertion_type", ASSERTION_TYPE),
+        ("client_assertion", assertion.as_str()),
+    ];
+    let tokens = token(&app, &[&exchange[..], &signed].concat()).await;
+    tokens.assert_ok();
+    let refresh_token = tokens.json()["refresh_token"].as_str().unwrap_or_default().to_owned();
+    let refresh = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token.as_str()),
+    ];
+
+    refused(&token(&app, &[&refresh[..], &signed].concat()).await);
+    refused(&token(&app, &[&refresh[..], &[("client_id", CLIENT_ID)]].concat()).await);
+    let again = key.assertion("k1", |_| {});
+    token(
+        &app,
+        &[
+            &refresh[..],
+            &[
+                ("client_assertion_type", ASSERTION_TYPE),
+                ("client_assertion", again.as_str()),
+            ],
+        ]
+        .concat(),
+    )
+    .await
+    .assert_ok();
+    // The key set was fetched once and kept.
+    assert_eq!(http.sent().iter().filter(|sent| sent.url() == JWKS_URI).count(), 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn an_assertion_that_doesnt_hold_is_refused(app: Application) -> laravel::Result<()> {
+    let key = Signer::ec();
+    let other = Signer::ec();
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with("agent.example.com/oauth/jwks.json", key_set(&[key.jwk("k1")]));
+    code(&app).await?;
+    let now = laravel::now().timestamp().as_second();
+    let part = |json: Value| URL_SAFE_NO_PAD.encode(json.to_string());
+    let claims = json!({ "iss": CLIENT_ID, "sub": CLIENT_ID, "aud": ISSUER, "exp": now + 60, "jti": "unsigned" });
+
+    for assertion in [
+        // Made for the token endpoint, as RFC 7523 once allowed: rfc7523bis takes the issuer alone.
+        key.assertion("k1", |claims| claims["aud"] = json!(format!("{ISSUER}/oauth/token"))),
+        key.assertion("k1", |claims| claims["aud"] = json!("https://other.example.com")),
+        key.assertion("k1", |claims| {
+            claims["aud"] = json!([ISSUER, "https://other.example.com"]);
+        }),
+        key.assertion("k1", |claims| {
+            claims["iss"] = json!("https://other.example.com/client.json");
+        }),
+        key.assertion("k1", |claims| claims["sub"] = json!("someone")),
+        key.assertion("k1", |claims| claims["exp"] = json!(now - 120)),
+        key.assertion("k1", |claims| claims["exp"] = json!(now + 3600)),
+        key.assertion("k1", |claims| claims["exp"] = Value::Null),
+        key.assertion("k1", |claims| claims["jti"] = Value::Null),
+        // Signed by a key that isn't the client's, under the name of its own.
+        other.assertion("k1", |_| {}),
+        format!("{}.{}.", part(json!({ "alg": "none" })), part(claims.clone())),
+        format!(
+            "{}.{}.c2ln",
+            part(json!({ "alg": "HS256", "kid": "k1" })),
+            part(claims.clone())
+        ),
+        key.sign(&json!({ "alg": "ES256", "kid": "k1", "crit": ["exp"] }), &claims),
+        "not.a.jwt".to_owned(),
+    ] {
+        let signed = [
+            ("client_assertion_type", ASSERTION_TYPE),
+            ("client_assertion", assertion.as_str()),
+        ];
+        refused(&revoke(&app, &signed).await);
+    }
+    let assertion = key.assertion("k1", |_| {});
+    for credentials in [
+        &[
+            ("client_assertion_type", "urn:example:other"),
+            ("client_assertion", assertion.as_str()),
+        ][..],
+        &[("client_assertion", assertion.as_str())],
+        &[("client_assertion_type", ASSERTION_TYPE)],
+        &[
+            ("client_assertion_type", ASSERTION_TYPE),
+            ("client_assertion", assertion.as_str()),
+            ("client_id", "https://other.example.com/client.json"),
+        ],
+        &[
+            ("client_assertion_type", ASSERTION_TYPE),
+            ("client_assertion", assertion.as_str()),
+            ("client_secret", "shared"),
+        ],
+    ] {
+        refused(&revoke(&app, credentials).await);
+    }
+    revoke(
+        &app,
+        &[
+            ("client_assertion_type", ASSERTION_TYPE),
+            ("client_assertion", assertion.as_str()),
+        ],
+    )
+    .await
+    .assert_ok();
+
+    Ok(())
+}
+
+// ChatGPT signs with RS256 and offers `none` as well: either holds, but an assertion it sends must.
+#[laravel::test(app = common::create)]
+async fn an_agent_that_offers_both_may_sign_with_rsa_ed25519_or_not_at_all(app: Application) -> laravel::Result<()> {
+    let rsa = Signer::rsa("RS256");
+    let pss = Signer::rsa("PS256");
+    let ed = Signer::ed();
+    let mut offered = document(&json!(["none", "private_key_jwt"]));
+    offered["token_endpoint_auth_signing_alg"] = json!("RS256");
+    let _http = client::fake()
+        .with("agent.example.com/oauth/client.json", offered)
+        .with(
+            "agent.example.com/oauth/jwks.json",
+            key_set(&[rsa.jwk("rsa"), ed.jwk("ed")]),
+        );
+    code(&app).await?;
+
+    for assertion in [
+        rsa.assertion("rsa", |_| {}),
+        pss.assertion("rsa", |_| {}),
+        ed.assertion("ed", |_| {}),
+    ] {
+        revoke(
+            &app,
+            &[
+                ("client_assertion_type", ASSERTION_TYPE),
+                ("client_assertion", assertion.as_str()),
+            ],
+        )
+        .await
+        .assert_ok();
+    }
+    revoke(&app, &[("client_id", CLIENT_ID)]).await.assert_ok();
+    let wrong = rsa.assertion("rsa", |claims| claims["jti"] = Value::Null);
+    refused(
+        &revoke(
+            &app,
+            &[
+                ("client_assertion_type", ASSERTION_TYPE),
+                ("client_assertion", wrong.as_str()),
+            ],
+        )
+        .await,
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_key_the_client_added_is_fetched_at_once_but_at_most_once_a_minute(app: Application) -> laravel::Result<()> {
+    let old = Signer::ec();
+    let new = Signer::ec();
+    let http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with(
+            "agent.example.com/oauth/jwks.json",
+            client::sequence()
+                .push(key_set(&[old.jwk("old")]))
+                .push(key_set(&[old.jwk("old"), new.jwk("new")]))
+                .push(key_set(&[new.jwk("new")])),
+        );
+    code(&app).await?;
+    let fetched = || http.sent().iter().filter(|sent| sent.url() == JWKS_URI).count();
+    let signed_by = |key: &Signer, kid: &str| key.assertion(kid, |_| {});
+
+    for assertion in [signed_by(&old, "old"), signed_by(&new, "new")] {
+        revoke(
+            &app,
+            &[
+                ("client_assertion_type", ASSERTION_TYPE),
+                ("client_assertion", assertion.as_str()),
+            ],
+        )
+        .await
+        .assert_ok();
+    }
+    assert_eq!(fetched(), 2);
+    let unknown = Signer::ec().assertion("unknown", |_| {});
+    let credentials = [
+        ("client_assertion_type", ASSERTION_TYPE),
+        ("client_assertion", unknown.as_str()),
+    ];
+    refused(&revoke(&app, &credentials).await);
+    assert_eq!(fetched(), 2);
+    app.travel(61.seconds());
+    let unknown = Signer::ec().assertion("unknown", |_| {});
+    let credentials = [
+        ("client_assertion_type", ASSERTION_TYPE),
+        ("client_assertion", unknown.as_str()),
+    ];
+    refused(&revoke(&app, &credentials).await);
+    assert_eq!(fetched(), 3);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_key_set_that_isnt_one_verifies_nothing(app: Application) -> laravel::Result<()> {
+    let key = Signer::ec();
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with(
+            "agent.example.com/oauth/jwks.json",
+            client::sequence()
+                .push(
+                    client::response()
+                        .header("content-type", "text/html")
+                        .body(json!({ "keys": [key.jwk("k1")] }).to_string()),
+                )
+                .push(
+                    client::response()
+                        .header("content-type", "application/json")
+                        .body(format!(r#"{{"keys":[],"x":"{}"}}"#, "a".repeat(70 * 1024))),
+                ),
+        );
+    code(&app).await?;
+
+    for _ in 0..2 {
+        let assertion = key.assertion("k1", |_| {});
+        refused(
+            &revoke(
+                &app,
+                &[
+                    ("client_assertion_type", ASSERTION_TYPE),
+                    ("client_assertion", assertion.as_str()),
+                ],
+            )
+            .await,
+        );
+        app.travel(61.seconds());
+    }
+
+    Ok(())
+}

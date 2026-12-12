@@ -20,14 +20,15 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
 
 - **The tokens are API tokens.** An access token is a token of [laravel-rust-api-tokens](https://github.com/bastianhenneberg/laravel-rust-api-tokens), bound to the one resource it was asked for and working for an hour: whatever checks API tokens checks it, with the same abilities, the same rate limits and the same revocation. Agents don't count towards a person's personal tokens; they have a limit of their own, 20 unless you choose another.
-- **No open registration.** Agents name themselves by the HTTPS URL of a metadata document they publish ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), the way MCP prefers), or you register them. Nobody can create clients by asking. Such an agent is a public client: its document lists `none` among its `token_endpoint_auth_methods_supported`, as ChatGPT's does next to the `private_key_jwt` it prefers, or, without that list, names `none` or no `token_endpoint_auth_method`. A document that offers a shared secret is refused.
+- **No open registration.** Agents name themselves by the HTTPS URL of a metadata document they publish ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), the way MCP prefers), or you register them. Nobody can create clients by asking. Such an agent signs in without a secret: its document lists `none` among its `token_endpoint_auth_methods_supported`, or, without that list, names `none` or no `token_endpoint_auth_method`. A document that offers a shared secret is refused.
+- **Signed assertions (`private_key_jwt`).** An agent whose document offers `private_key_jwt` and names its keys by an HTTPS `jwks_uri` proves itself with a JWT it signs (RFC 7523), as ChatGPT does. RS256, PS256, ES256 and EdDSA are checked with [ring](https://crates.io/crates/ring); `none` and shared-key algorithms never. The assertion's `aud` is this server's issuer alone (RFC 10070), it lives at most five minutes, its `iss` and `sub` are the agent, and its `jti` works once. An agent that offers only `private_key_jwt` must sign every request to the token and revocation endpoints; one that offers `none` as well may leave the assertion out, but one it sends must hold.
 - **PKCE, exact addresses, the issuer.** S256 only; redirect URIs compared exactly, a loopback address on any port (RFC 8252); every answer carries `iss` (RFC 9207). A request whose agent or address can't be trusted is answered on the page and sent nowhere.
 - **Codes and refresh tokens work once.** A code lives a minute. A refresh token is replaced with every use, lives 30 days unused, and a grant ends after 90 days. A code or refresh token that comes back ends everything it gave (RFC 9700).
 - **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
 - **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`), as long as `may_use_tokens` of its holder says yes; otherwise the answer is `unauthorized_client`.
 - **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too. That includes a new password, once the person's `tokens_valid_since` says when it came (see [A new password](#a-new-password)).
 - **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and fails at the token and revocation endpoints 30 times a minute; one person sends the consent form 10 times an hour, whether it allows a request or comes back for a choice to fix. Past that the answer is `429` with `Retry-After`.
-- **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour.
+- **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour. An agent's key set the same way, at most 64 KiB, kept as its `Cache-Control` says between five minutes and a day; a key it doesn't know yet fetches the set once more, at most once a minute.
 
 ## Requirements
 
@@ -75,7 +76,7 @@ providers.add(
 laravel migrate
 ```
 
-Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. The package deletes what can't be used any more every day at 03:29 UTC with `oauth:prune`, which it schedules itself on one runner, and with it clients that described themselves by a document and stayed unused for 24 hours; set `.prune_daily_at("02:45")` and `.keep_unused_clients_for(2.days())` on the provider for others.
+Four tables: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` and `oauth_refresh_tokens`. Run it again after updating the package: 0.5 adds two columns to `oauth_clients`, where an agent's keys are and whether it must sign. The package deletes what can't be used any more every day at 03:29 UTC with `oauth:prune`, which it schedules itself on one runner, and with it clients that described themselves by a document and stayed unused for 24 hours; set `.prune_daily_at("02:45")` and `.keep_unused_clients_for(2.days())` on the provider for others.
 
 ## 4. Mount the routes
 
@@ -161,7 +162,7 @@ The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; overr
 
 - **One resource.** Tokens are for one resource, such as the MCP endpoint.
 - **No open registration.** Dynamic client registration (RFC 7591) isn't offered: MCP prefers metadata documents, and anyone could register a client otherwise.
-- **`client_secret_basic` and `client_secret_post`.** `private_key_jwt` is to come; until then a metadata document that offers nothing besides it is refused, and a client assertion at the token endpoint gets `invalid_client`.
+- **`private_key_jwt` only for metadata documents.** Clients you register authenticate with `client_secret_basic` or `client_secret_post`. A document's keys come from its `jwks_uri`; keys written into the document (`jwks`) aren't read, so such a document needs `none` as well. Replays are caught through the cache: give the application a cache every server shares, such as the database or Redis.
 - **Opaque tokens.** No JWT: the resource asks the database, which ends a token the moment it is revoked.
 - **No step-up.** An agent that needs a scope it wasn't given asks the person again; `insufficient_scope` isn't answered yet.
 - **The agents' limit holds per request, not under a lock.** Codes of one person exchanged in the very same moment can each pass the count, so a person may end up one or two agents over it.

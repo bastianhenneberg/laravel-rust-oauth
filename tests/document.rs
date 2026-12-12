@@ -119,7 +119,7 @@ async fn an_agent_named_by_its_metadata_document_signs_in_without_registering(ap
     Ok(())
 }
 
-// This server takes no `private_key_jwt`, so a client that offers `none` as well uses that, as ChatGPT does.
+// ChatGPT offers `none` besides `private_key_jwt`, so it may sign in without an assertion; one it sends must hold.
 #[laravel::test(app = common::create)]
 async fn an_agent_that_also_offers_no_client_authentication_signs_in_as_a_public_client(
     app: Application,
@@ -159,7 +159,7 @@ async fn an_agent_that_also_offers_no_client_authentication_signs_in_as_a_public
         ("client_id", CHATGPT),
         ("resource", RESOURCE),
     ];
-    // A public client that authenticates anyway is refused, not served as if it hadn't.
+    // An assertion that doesn't hold is refused, not served as if none had been sent.
     let asserted = [
         &exchange[..],
         &[

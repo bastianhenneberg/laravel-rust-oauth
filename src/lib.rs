@@ -24,6 +24,7 @@
     clippy::must_use_candidate
 )]
 
+mod assertion;
 mod authorize;
 mod client;
 mod commands;

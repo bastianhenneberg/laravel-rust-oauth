@@ -36,7 +36,8 @@ pub(crate) const LONGEST_NAME: usize = 100;
 pub enum ClientKind {
     /// Registered by the application, with the addresses it may be sent back to; proves itself with PKCE.
     Public,
-    /// Described by a metadata document at the HTTPS URL that is its `client_id`; proves itself with PKCE.
+    /// Described by a metadata document at the HTTPS URL that is its `client_id`; proves itself with PKCE, and with an
+    /// assertion signed by a key it publishes when its document offers `private_key_jwt`.
     Document,
     /// Acting for a holder of its own, such as a service account; proves itself with a secret.
     Confidential,
@@ -64,6 +65,14 @@ pub struct Client {
     pub holder_id: Option<i64>,
     /// When a document client's metadata was last fetched.
     pub fetched_at: Option<Timestamp>,
+    /// Where a document client that offers `private_key_jwt` publishes the keys it signs its assertions with.
+    #[serde(skip)]
+    #[default]
+    pub(crate) jwks_uri: Option<String>,
+    /// Whether a document client must prove itself with a signed assertion, as its document offers nothing else.
+    #[serde(skip)]
+    #[default]
+    pub(crate) requires_assertion: bool,
     /// When it was registered or first seen.
     pub created_at: Timestamp,
     /// When it last changed.

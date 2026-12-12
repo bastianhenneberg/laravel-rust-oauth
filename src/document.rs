@@ -19,6 +19,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::Deserialize;
 
+use crate::assertion::SIGNING_ALGS;
 use crate::client::{Client, ClientKind, LONGEST_NAME, is_name, is_redirect_uri};
 
 /// How much of a document is read at most.
@@ -75,6 +76,8 @@ pub(crate) async fn client(client_id: &str) -> laravel::Result<Option<Client>> {
                 name: document.name,
                 redirect_uris: Json(document.redirect_uris),
                 fetched_at: Some(now),
+                jwks_uri: document.jwks_uri,
+                requires_assertion: document.requires_assertion,
             })
             .await?;
             client
@@ -89,6 +92,8 @@ pub(crate) async fn client(client_id: &str) -> laravel::Result<Option<Client>> {
                 holder_type: None,
                 holder_id: None,
                 fetched_at: Some(now),
+                jwks_uri: document.jwks_uri,
+                requires_assertion: document.requires_assertion,
             })
             .await?
         }
@@ -102,6 +107,8 @@ pub(crate) async fn client(client_id: &str) -> laravel::Result<Option<Client>> {
 pub(crate) struct Described {
     pub(crate) name: String,
     pub(crate) redirect_uris: Vec<String>,
+    pub(crate) jwks_uri: Option<String>,
+    pub(crate) requires_assertion: bool,
 }
 
 #[derive(Deserialize)]
@@ -114,16 +121,29 @@ struct Document {
     #[serde(default)]
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     #[serde(default)]
+    token_endpoint_auth_signing_alg: Option<String>,
+    #[serde(default)]
+    jwks_uri: Option<String>,
+    #[serde(default)]
     client_secret: Option<serde_json::Value>,
 }
 
+/// How a client its document describes proves itself at the token endpoint.
+#[derive(Debug, PartialEq, Eq)]
+enum Authentication {
+    /// By its `client_id` alone, with PKCE.
+    Unsigned,
+    /// With an assertion signed by a key at `jwks_uri`; by its `client_id` alone as well, when `required` is false.
+    Signed { jwks_uri: String, required: bool },
+}
+
 impl Document {
-    /// Whether the client can do without authenticating at the token endpoint, the only way this server offers a
-    /// client it knows by its document. The methods it offers count, and the one it prefers only when it lists none
-    /// (draft-ietf-oauth-client-id-metadata-document §5): `none` must be among them, so a client that offers
-    /// `private_key_jwt` next to it picks `none` from the methods this server's metadata lists, while one that offers
-    /// only `private_key_jwt` is a confidential client. A document may not offer a shared secret at all (§4.1).
-    fn is_public(&self) -> bool {
+    /// How the client proves itself, among the ways this server offers a client it knows by its document: `none`, and
+    /// `private_key_jwt` with keys at a `jwks_uri` and an algorithm this server checks. The methods it offers count,
+    /// and the one it prefers only when it lists none (draft-ietf-oauth-client-id-metadata-document §5). A client that
+    /// offers both may use either; one that sends an assertion is held to it. A document may not offer a shared secret
+    /// at all (§4.1).
+    fn authentication(&self) -> Option<Authentication> {
         let preferred = self.token_endpoint_auth_method.as_deref();
         let offered: Vec<&str> = match &self.token_endpoint_auth_methods_supported {
             Some(offered) => offered.iter().map(String::as_str).collect(),
@@ -134,28 +154,52 @@ impl Document {
             .copied()
             .chain(preferred)
             .any(|method| method.starts_with("client_secret"));
-
-        self.client_secret.is_none() && offered.contains(&"none") && !offers_a_secret
+        if offers_a_secret || self.client_secret.is_some() {
+            return None;
+        }
+        let unsigned = offered.contains(&"none");
+        let signing_alg_checked = self
+            .token_endpoint_auth_signing_alg
+            .as_deref()
+            .is_none_or(|alg| SIGNING_ALGS.contains(&alg));
+        let keys = self
+            .jwks_uri
+            .as_deref()
+            .filter(|uri| is_document_url(uri) && signing_alg_checked && offered.contains(&"private_key_jwt"));
+        match (keys, unsigned) {
+            (Some(jwks_uri), unsigned) => Some(Authentication::Signed {
+                jwks_uri: jwks_uri.to_owned(),
+                required: !unsigned,
+            }),
+            (None, true) => Some(Authentication::Unsigned),
+            (None, false) => None,
+        }
     }
 }
 
-/// The document at `client_id`, when it describes a public client at exactly that URL with redirect URIs this server
-/// accepts (§4.1).
+/// The document at `client_id`, when it describes a client at exactly that URL that proves itself in a way this
+/// server offers, with redirect URIs this server accepts (§4.1).
 pub(crate) fn read(client_id: &str, body: &[u8]) -> Result<Described, &'static str> {
     let document: Document = serde_json::from_slice(body).map_err(|_unreadable| "not a metadata document")?;
     if document.client_id != client_id {
         return Err("its client_id isn't the URL it was fetched from");
     }
-    if !document.is_public() {
+    let Some(authentication) = document.authentication() else {
         return Err("it asks for a client authentication this server doesn't offer documents");
-    }
+    };
     if document.redirect_uris.is_empty() || !document.redirect_uris.iter().all(|uri| is_redirect_uri(uri)) {
         return Err("its redirect URIs are missing or not HTTPS or loopback addresses");
     }
+    let (jwks_uri, requires_assertion) = match authentication {
+        Authentication::Unsigned => (None, false),
+        Authentication::Signed { jwks_uri, required } => (Some(jwks_uri), required),
+    };
 
     Ok(Described {
         name: shown_name(document.client_name.as_deref(), client_id),
         redirect_uris: document.redirect_uris,
+        jwks_uri,
+        requires_assertion,
     })
 }
 
@@ -215,7 +259,7 @@ async fn fetch(client_id: &str) -> Option<Described> {
 }
 
 /// The whole body, when it is no larger than `limit`.
-async fn read_at_most<S, B, E>(mut chunks: S, limit: usize) -> Option<Vec<u8>>
+pub(crate) async fn read_at_most<S, B, E>(mut chunks: S, limit: usize) -> Option<Vec<u8>>
 where
     S: Stream<Item = Result<B, E>> + Unpin,
     B: AsRef<[u8]>,
@@ -233,7 +277,7 @@ where
 
 /// The transport a document is fetched with: no redirect, no proxy, and only to public addresses, also when the
 /// name resolves to another one than it did a moment ago.
-fn guarded(transport: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+pub(crate) fn guarded(transport: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     transport
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -382,6 +426,8 @@ mod tests {
             Ok(Described {
                 name: "Agent".to_owned(),
                 redirect_uris: vec!["http://localhost/callback".to_owned()],
+                jwks_uri: None,
+                requires_assertion: false,
             })
         );
     }
@@ -404,6 +450,46 @@ mod tests {
             serde_json::json!({ "client_id": URL, "redirect_uris": ["http://localhost/cb"], "token_endpoint_auth_method": "client_secret_basic" })
         ));
         assert_eq!(read(URL, b"<html>"), Err("not a metadata document"));
+    }
+
+    #[test]
+    fn a_document_that_offers_signed_assertions_names_where_its_keys_are() {
+        let described = |offered: serde_json::Value, jwks_uri: &str, alg: &str| {
+            let document = serde_json::json!({
+                "client_id": URL,
+                "redirect_uris": ["http://localhost/callback"],
+                "token_endpoint_auth_methods_supported": offered,
+                "token_endpoint_auth_signing_alg": alg,
+                "jwks_uri": jwks_uri,
+            });
+            read(URL, document.to_string().as_bytes())
+                .map(|described| (described.jwks_uri, described.requires_assertion))
+        };
+        let keys = "https://agent.example.com/jwks.json";
+
+        assert_eq!(
+            described(serde_json::json!(["private_key_jwt"]), keys, "ES256"),
+            Ok((Some(keys.to_owned()), true))
+        );
+        assert_eq!(
+            described(serde_json::json!(["none", "private_key_jwt"]), keys, "RS256"),
+            Ok((Some(keys.to_owned()), false))
+        );
+        assert_eq!(described(serde_json::json!(["none"]), keys, "RS256"), Ok((None, false)));
+        // Keys this server can't fetch safely or an algorithm it doesn't check leave `none` alone, or nothing.
+        for (jwks_uri, alg) in [
+            ("http://agent.example.com/jwks.json", "RS256"),
+            ("https://10.0.0.1/jwks.json", "RS256"),
+            ("https://agent.example.com/jwks.json?v=1", "RS256"),
+            (keys, "HS256"),
+            (keys, "none"),
+        ] {
+            assert_eq!(
+                described(serde_json::json!(["none", "private_key_jwt"]), jwks_uri, alg),
+                Ok((None, false))
+            );
+            described(serde_json::json!(["private_key_jwt"]), jwks_uri, alg).unwrap_err();
+        }
     }
 
     #[test]

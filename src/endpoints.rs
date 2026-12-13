@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use laravel::config::app::App;
 use laravel::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, PRAGMA};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
@@ -27,12 +28,22 @@ use crate::scope;
 use crate::secret::SecretHash;
 use crate::settings::Settings;
 
-/// Failed attempts allowed per address and minute before the endpoints stop looking anything up.
-const FAILED_ATTEMPTS: u32 = 30;
-
-/// The server's issuer identifier: the application's URL, without a trailing slash (RFC 8414 §2).
+/// The server's issuer identifier: `APP_URL`, without a trailing slash (RFC 8414 §2), whatever host a request names. A
+/// client compares it with the `iss` of the authorization response (RFC 9207) and names it as the `aud` of its assertion
+/// (RFC 7523): one that followed the request's host would let a request choose which server it speaks to.
 pub(crate) fn issuer() -> String {
-    laravel::url::to("/").trim_end_matches('/').to_owned()
+    let config = laravel::config();
+
+    config.section::<App>().url.trim_end_matches('/').to_owned()
+}
+
+/// `url`, one of the server's own, under the [issuer] instead of the host the request named.
+fn at_issuer(url: String) -> String {
+    let requested = laravel::url::to("/");
+    match url.strip_prefix(requested.trim_end_matches('/')) {
+        Some(path) => format!("{}{path}", issuer()),
+        None => url,
+    }
 }
 
 #[derive(Serialize)]
@@ -65,9 +76,9 @@ pub async fn metadata() -> laravel::Result<Response> {
     let methods = ["none", "client_secret_basic", "client_secret_post", "private_key_jwt"];
     let metadata = Metadata {
         issuer: issuer(),
-        authorization_endpoint: route!(crate::authorize::show)?,
-        token_endpoint: route!(token)?,
-        revocation_endpoint: route!(revoke)?,
+        authorization_endpoint: at_issuer(route!(crate::authorize::show)?),
+        token_endpoint: at_issuer(route!(token)?),
+        revocation_endpoint: at_issuer(route!(revoke)?),
         response_types_supported: ["code"],
         response_modes_supported: ["query"],
         grant_types_supported: grant_types,
@@ -92,21 +103,14 @@ pub async fn metadata() -> laravel::Result<Response> {
 
 /// `POST /oauth/token`: tokens for a code, a refresh token or, for a confidential client, its own credentials.
 pub async fn token(request: Request) -> laravel::Result<Response> {
-    let failures = format!("oauth:{}", ClientKey::from(request.ip()));
-    let limit = Limit::per_minute(FAILED_ATTEMPTS);
-    rate_limit::check(&failures, limit).await??;
+    count_attempt(&request).await?;
 
     let answer = match exchange(&request).await? {
         Ok(tokens) => Json(tokens)
             .into_response()
             .with_header(CACHE_CONTROL, "no-store")
             .with_header(PRAGMA, "no-cache"),
-        Err(error) => {
-            if matches!(error, OAuthError::InvalidClient { .. } | OAuthError::InvalidGrant) {
-                rate_limit::hit(&failures, limit).await?;
-            }
-            error.into_response()
-        }
+        Err(error) => error.into_response(),
     };
 
     Ok(answer)
@@ -179,9 +183,7 @@ async fn exchange(request: &Request) -> laravel::Result<Result<grant::Tokens, OA
 ///
 /// The answer is `200` whether there was anything to end or not, so it tells nothing about tokens that aren't the client's.
 pub async fn revoke(request: Request) -> laravel::Result<Response> {
-    let failures = format!("oauth:{}", ClientKey::from(request.ip()));
-    let limit = Limit::per_minute(FAILED_ATTEMPTS);
-    rate_limit::check(&failures, limit).await??;
+    count_attempt(&request).await?;
 
     let form = match Form::read(&request) {
         Ok(form) => form,
@@ -189,10 +191,7 @@ pub async fn revoke(request: Request) -> laravel::Result<Response> {
     };
     let client = match authenticated_client(&request, &form).await? {
         Ok(client) => client,
-        Err(error) => {
-            rate_limit::hit(&failures, limit).await?;
-            return Ok(error.into_response());
-        }
+        Err(error) => return Ok(error.into_response()),
     };
     let Some(token) = form.get("token") else {
         return Ok(OAuthError::InvalidRequest("The token is missing.").into_response());
@@ -204,6 +203,17 @@ pub async fn revoke(request: Request) -> laravel::Result<Response> {
     }
 
     Ok(StatusCode::OK.into_response().with_header(CACHE_CONTROL, "no-store"))
+}
+
+/// Counts a request of the address `request` comes from, or answers `429` once it made too many this minute. Each
+/// counts before anything is looked up, so guesses that arrive at once can't all be looked up before the first one is
+/// counted.
+async fn count_attempt(request: &Request) -> laravel::Result<()> {
+    let settings = laravel::resolve::<Settings>().await?;
+    let key = format!("oauth:{}", ClientKey::from(request.ip()));
+    rate_limit::attempt(&key, Limit::per_minute(settings.client_requests_per_minute)).await??;
+
+    Ok(())
 }
 
 /// The grant `token` belongs to, a refresh token or an access token alike.

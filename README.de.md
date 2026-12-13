@@ -23,10 +23,11 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Keine offene Registrierung.** Agenten nennen sich über die HTTPS-Adresse eines Beschreibungsdokuments, das sie selbst veröffentlichen ([Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/), wie MCP es bevorzugt), oder du trägst sie ein. Niemand legt Clients auf Zuruf an. Ein solcher Agent meldet sich ohne Geheimnis an: Sein Dokument führt `none` unter seinen `token_endpoint_auth_methods_supported` oder nennt, ohne diese Liste, `none` oder keine `token_endpoint_auth_method`. Ein Dokument, das ein gemeinsames Geheimnis anbietet, wird abgelehnt.
 - **PKCE, genaue Adressen, der Aussteller.** Nur S256; Weiterleitungsadressen werden genau verglichen, eine Loopback-Adresse auf jedem Port (RFC 8252); jede Antwort trägt `iss` (RFC 9207). Eine Anfrage, deren Agent oder Adresse nicht vertrauenswürdig ist, wird auf der Seite beantwortet und nirgendwohin geschickt.
 - **Codes und Refresh-Tokens gelten einmal.** Ein Code lebt eine Minute. Ein Refresh-Token wird bei jeder Nutzung ersetzt, lebt 30 Tage unbenutzt, und eine Freigabe endet nach 90 Tagen. Kommt ein Code oder Refresh-Token wieder, endet alles, was er gab (RFC 9700).
-- **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und jede Erneuerung fragt neu.
+- **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und jede Erneuerung fragt neu. Eine Anfrage wird einmal beantwortet, auch wenn ihre Seite im selben Augenblick zweimal abgeschickt wird, und die Agenten, die eine Person verbinden darf, werden beim Einlösen eines Codes unter einer Sperre für die Person gezählt.
 - **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`), solange `may_use_tokens` seines Inhabers Ja sagt; sonst lautet die Antwort `unauthorized_client`.
 - **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso. Das gilt auch für ein neues Passwort, sobald das `tokens_valid_since` der Person sagt, wann es kam (siehe [Ein neues Passwort](#ein-neues-passwort)).
-- **Gezähltes Raten.** Ein Client (ein IPv6-Client nach seinem /64) öffnet die Zustimmungsseite 60-mal in der Stunde und scheitert am Token- und Widerrufs-Endpunkt 30-mal in der Minute; eine Person schickt das Zustimmungsformular 10-mal in der Stunde ab, ob es eine Anfrage erlaubt oder mit einer Auswahl zum Verbessern zurückkommt. Darüber lautet die Antwort `429` mit `Retry-After`.
+- **Gezähltes Raten.** Ein Client (ein IPv6-Client nach seinem /64) öffnet die Zustimmungsseite 60-mal in der Stunde und schickt 30 Anfragen in der Minute an den Token- und den Widerrufs-Endpunkt (`client_requests_per_minute`), jede gezählt, bevor etwas nachgeschlagen wird, so dass gleichzeitig geschickte Rateversuche der Zählung nicht davonlaufen; eine Person schickt das Zustimmungsformular 10-mal in der Stunde ab, ob es eine Anfrage erlaubt oder mit einer Auswahl zum Verbessern zurückkommt. Darüber lautet die Antwort `429` mit `Retry-After`. Jede Grenze erlaubt ihre Zahl auf einmal und gibt danach einen Versuch zurück, wie ihre Zeit vergeht; 60 pro Stunde heißt also nach den ersten 60 einer jede Minute.
+- **Ein Aussteller.** Der Aussteller des Servers, das `iss` jeder Antwort und das `aud`, das eine signierte Zusicherung nennen muss, sind `APP_URL`, welchen Host eine Anfrage auch nennt; so bringt eine Anfrage unter einem anderen Namen des Servers ihn nicht dazu, für diesen Namen zu sprechen.
 - **Signierte Assertions (`private_key_jwt`).** Ein Agent, dessen Dokument `private_key_jwt` anbietet und seine Schlüssel über eine HTTPS-`jwks_uri` nennt, weist sich mit einem JWT aus, das er signiert (RFC 7523), wie ChatGPT. Geprüft werden RS256, PS256, ES256 und EdDSA mit [ring](https://crates.io/crates/ring), `none` und Algorithmen mit gemeinsamem Schlüssel nie. Das `aud` der Assertion ist allein der Issuer dieses Servers (RFC 10070), sie lebt höchstens fünf Minuten, `iss` und `sub` sind der Agent, und ihre `jti` gilt einmal. Ein `typ` im Header nennt, wenn es da ist, ein JWT oder eine Client-Assertion (`client-authentication+jwt`), nie eine andere Art Token wie ein Access-Token. Die Assertion nennt ihren Schlüssel per `kid`, außer der Satz hat nur einen Schlüssel für ihren Algorithmus. Ein Agent, der nur `private_key_jwt` anbietet, muss jede Anfrage an Token- und Widerrufs-Endpunkt signieren; einer, der auch `none` anbietet, darf die Assertion weglassen, aber eine gesendete muss stimmen.
 - **Geschütztes Abrufen.** Ein Beschreibungsdokument wird per HTTPS nur von öffentlichen Adressen geholt, ohne Weiterleitung und Proxy, höchstens 5 KiB in 5 Sekunden, und eine Stunde behalten. Der Schlüsselsatz eines Agenten ebenso, höchstens 64 KiB, behalten, wie sein `Cache-Control` sagt, zwischen fünf Minuten und einem Tag; ein noch unbekannter Schlüssel holt den Satz noch einmal. Jeder Abruf zählt, der erste und ein fehlgeschlagener ebenso: der Schlüsselsatz unter einer `jwks_uri` wird höchstens einmal pro Minute geholt, was sie auch antwortet.
 
@@ -34,7 +35,8 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 
 - Rust 1.99 oder neuer
 - `laravel-rust` 0.3 mit einem Datenbanktreiber und der Tabelle `features` (`laravel::feature::table!()`), getestet mit PostgreSQL
-- `laravel-rust-api-tokens` 0.5, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
+- `laravel-rust-api-tokens` 0.6, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
+- `APP_URL` gesetzt auf die Adresse, unter der Agenten die Anwendung erreichen: Aussteller und Ressource liegen darunter
 - Mit `ui`: `laravel-rust-wayfinder` 0.3.2 in der Anwendung, sein Provider eingetragen, für die Typen der Seiten
 
 | Feature | Standard | Was es tut |
@@ -50,6 +52,8 @@ laravel oauth:ui
 ```
 
 Die Seiten bauen auf deinen [shadcn/ui](https://ui.shadcn.com)-Komponenten `alert`, `badge`, `button`, `checkbox`, `dialog` und `field` auf. Fehlt eine, schreibt der Befehl nichts und nennt die fehlenden.
+
+Ohne Inertia lässt du `ui` und `laravel oauth:ui` weg: `cargo add laravel-rust-oauth`, mit `typescript`, wenn deine eigenen Seiten in TypeScript geschrieben sind. Dieselben Routen antworten dann mit JSON. `GET /oauth/authorize` mit der Query des Agenten beantwortet die Anfrage so, wie die Zustimmungsseite sie zeigen würde, mit ihrer `authorization`; deine Seite schickt `{"authorization": …, "scopes": [die behaltenen Namen]}` an `POST /oauth/authorize` und bekommt `{"redirect_to": …}`, wohin der Browser als Nächstes geht, oder `DELETE /oauth/authorize` mit derselben `authorization`, um abzulehnen.
 
 ## 2. Provider eintragen
 
@@ -69,6 +73,9 @@ providers.add(
 | `refresh_token_idle_days(d)` | 30, höchstens so lang wie eine Freigabe |
 | `grant_days(d)` | 90: dann stimmt die Person erneut zu |
 | `max_grants_per_holder(n)` | 20 Agenten, die eine Person gleichzeitig verbinden darf |
+| `client_requests_per_minute(n)` | 30 Anfragen, die eine Adresse an den Token- und den Widerrufs-Endpunkt schickt |
+
+Agenten, die auf den Servern eines Anbieters laufen, etwa die Connectors von ChatGPT oder Claude, erreichen deine Anwendung für alle ihre Personen von wenigen Adressen aus, und ihre Erneuerungen zählen mit: Erhöhe `client_requests_per_minute`, wenn sie `429` bekommen.
 
 ## 3. Migrieren
 
@@ -122,7 +129,22 @@ Der Server antwortet, solange das Feature-Flag `oauth` an ist, und das ist es vo
 laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
 ```
 
-`laravel_rust_oauth::menu().await?` nennt die Seite der verbundenen Agenten für dein Menü, und nichts, solange der Server aus ist.
+`laravel_rust_oauth::menu().await?` nennt die Seite der verbundenen Agenten für dein Menü, mit Schlüssel der Beschriftung, Link und Schalter, und nichts, solange der Server aus ist.
+
+## Vom Agenten zum MCP-Endpunkt
+
+Mit laravel-rust-mcp-access holt sich der Client eines Dienstkontos mit seinem Geheimnis ein Token und ruft damit den Endpunkt auf; ein Agent wie Claude Code macht dasselbe von selbst über den Browser:
+
+```sh
+laravel oauth:client "Nightly import" --acting-for service_account:7   # zeigt die client_id und einmal das Geheimnis
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials -d resource=https://app.example.com/mcp \
+    https://app.example.com/oauth/token                                # {"access_token": …, "expires_in": 3600, …}
+curl -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Accept: application/json, text/event-stream' \
+    -H 'Content-Type: application/json' -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' \
+    https://app.example.com/mcp
+```
+
+Das Token erreicht, was das Dienstkonto geben darf, oder die Scopes, die die Anfrage mit `scope` nennt.
 
 ## Die Seiten
 
@@ -156,7 +178,17 @@ entfernt (`ClientDeleted`), und seine noch nicht eingelösten Codes werden gelö
 
 ## Übersetzungen
 
-Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; überschreibe jeden unter demselben Schlüssel in deinen geteilten Übersetzungen. Die Fehler beim Eintragen und Zustimmen sind englische Sätze, in `MESSAGES` mit einem Namen mit dem Präfix `oauth_` gelistet:
+Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; überschreibe jeden unter demselben Schlüssel in deinen geteilten Übersetzungen. Die Fehler beim Eintragen und Zustimmen sind englische Sätze. `MESSAGES` listet jeden mit einem Namen mit dem Präfix `oauth_`, etwa `oauth_too_many_grants`: Gib sie deinen Übersetzungen und übersetze sie unter `validation.<name>`, nach diesen Namen, nicht nach ihrem Text, so behält eine umformulierte Meldung ihre Übersetzung:
+
+```rust,ignore
+.with_localization_config(|localization| {
+    for (name, english) in laravel_rust_oauth::MESSAGES {
+        localization.add_validation_template(name, english);
+    }
+})
+```
+
+Die deutschen:
 
 | Name | Deutsch |
 | --- | --- |
@@ -168,15 +200,19 @@ Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; üb
 
 Die Fehler des Token-Endpunkts sind die Codes von OAuth, für Programme.
 
+## Aktualisieren
+
+Nach `cargo update` führst du mit `ui` `laravel oauth:ui` aus, damit die Seiten in `resources/js` zur neuen Version passen; `assert_ui_current` schlägt fehl, bis du es tust, und `laravel migrate`, denn eine neue Version kann eine Migration mitbringen. Eine neue Minor-Version kann ändern, was dein Code benutzt: Das [CHANGELOG](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/CHANGELOG.md) sagt unter **Upgrading**, was zu tun ist.
+
 ## Grenzen
 
 - **Eine Ressource.** Tokens gelten für eine Ressource, etwa den MCP-Endpunkt.
 - **Keine offene Registrierung.** Dynamische Client-Registrierung (RFC 7591) gibt es nicht: MCP bevorzugt Beschreibungsdokumente, und sonst könnte jeder einen Client anlegen.
 - **`private_key_jwt` nur für Beschreibungsdokumente.** Eingetragene Clients melden sich mit `client_secret_basic` oder `client_secret_post` an. Die Schlüssel eines Dokuments kommen aus seiner `jwks_uri`; Schlüssel im Dokument selbst (`jwks`) werden nicht gelesen, ein solches Dokument braucht also auch `none`. Wiederholungen fängt der Cache: Gib der Anwendung einen Cache, den alle Server teilen, etwa die Datenbank oder Redis. Wo die Schlüssel eines Agenten liegen und ob er signieren muss, wird aus seinem Dokument gelesen, wenn eine Person ihn verbindet; ändert ein Agent sein Dokument, gilt für seine Tokens das Alte, bis er neu verbunden wird.
 - **Undurchsichtige Tokens.** Kein JWT: Die Ressource fragt die Datenbank, so endet ein Token im Moment des Widerrufs.
-- **Kein Step-up.** Braucht ein Agent einen Scope, den er nicht bekam, fragt er die Person erneut; `insufficient_scope` wird noch nicht beantwortet.
-- **Die Grenze der Agenten gilt je Anfrage, nicht unter einer Sperre.** Codes einer Person, die im selben Augenblick eingelöst werden, können jeder durch die Zählung kommen; so kann eine Person ein oder zwei Agenten darüber liegen.
-- **Anfragen warten in der Session.** Höchstens zehn warten zugleich, jede eine halbe Stunde. Weil die Session nach jeder Anfrage ganz zurückgeschrieben wird, können zwei Tabs, die die Zustimmungsseite im selben Augenblick öffnen, eine ihrer Anfragen verlieren; die Person startet die Anmeldung neu.
+- **Step-up ist Sache der Ressource.** Dieser Server gibt, was die Person erlaubt, und nicht mehr. Eine Ressource, die mehr will, antwortet `insufficient_scope` mit dem Scope, den sie braucht, wie laravel-rust-mcp-access bei einem Werkzeug, das schreibt; der Agent fragt die Person erneut, hier.
+- **Die Grenze der Agenten gilt je Datenbank.** Ein Code wird unter einer Advisory-Sperre für die Person eingelöst auf PostgreSQL und unter einer Sperre auf den Grants der Person und der Lücke danach auf MySQL und MariaDB, mit deren voreingestellten Isolationsstufen; SQLite schreibt eine Transaktion nach der anderen.
+- **Anfragen warten in der Session.** Höchstens zehn warten zugleich, jede eine halbe Stunde. Weil die Session nach jeder Anfrage ganz zurückgeschrieben wird, können zwei Tabs, die die Zustimmungsseite im selben Augenblick öffnen, eine ihrer Anfragen verlieren; die Person startet die Anmeldung neu. Eine Seite, die im selben Augenblick zweimal abgeschickt wird, gibt über den Cache einen Code: Gib der Anwendung bei mehreren Servern einen Cache, den sie teilen.
 
 ## Entwickeln
 

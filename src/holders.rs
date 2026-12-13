@@ -137,33 +137,21 @@ async fn grantable<H: HasApiTokens>(holder: &H, scopes: &[Ability]) -> laravel::
 }
 
 async fn exists<H: HasApiTokens>(holder: Holder) -> laravel::Result<bool> {
-    let Ok(key) = H::Key::try_from(holder.id) else {
-        return Ok(false);
-    };
-
-    Ok(H::find_token_holder(&holder.kind, key)
-        .await?
-        .is_some_and(|found| found.holder_kind() == holder.kind))
+    Ok(holder.find::<H>().await?.is_some())
 }
 
 async fn valid_since<H: HasApiTokens>(holder: Holder) -> laravel::Result<Option<Timestamp>> {
-    let Ok(key) = H::Key::try_from(holder.id) else {
-        return Ok(None);
-    };
-    match H::find_token_holder(&holder.kind, key).await? {
-        Some(found) if Holder::of(&found)? == holder => found.tokens_valid_since().await,
-        _ => Ok(None),
+    match holder.find::<H>().await? {
+        Some(found) => found.tokens_valid_since().await,
+        None => Ok(None),
     }
 }
 
 async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Result<Issued, Refused>> {
-    let Ok(key) = H::Key::try_from(holder.id) else {
+    let Some(found) = holder.find::<H>().await? else {
         return Ok(Err(Refused::Holder));
     };
-    let Some(found) = H::find_token_holder(&holder.kind, key).await? else {
-        return Ok(Err(Refused::Holder));
-    };
-    if Holder::of(&found)? != holder || !found.may_use_tokens().await? {
+    if !found.may_use_tokens().await? {
         return Ok(Err(Refused::Holder));
     }
     if found

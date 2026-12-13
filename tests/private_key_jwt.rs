@@ -328,6 +328,36 @@ async fn an_assertion_that_doesnt_hold_is_refused(app: Application) -> laravel::
     Ok(())
 }
 
+// The audience is APP_URL's issuer, whatever host the client's request names.
+#[laravel::test(app = common::create)]
+async fn an_assertion_names_app_urls_issuer_under_any_host(app: Application) -> laravel::Result<()> {
+    let key = Signer::ec();
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with("agent.example.com/oauth/jwks.json", key_set(&[key.jwk("k1")]));
+    code(&app).await?;
+    let revoke_at = |assertion: String| {
+        app.post("/oauth/revoke").header("host", "tenant.localhost").form([
+            ("token", "nothing".to_owned()),
+            ("client_assertion_type", ASSERTION_TYPE.to_owned()),
+            ("client_assertion", assertion),
+        ])
+    };
+
+    refused(
+        &revoke_at(key.assertion("k1", |claims| {
+            claims["aud"] = json!("http://tenant.localhost");
+        }))
+        .await,
+    );
+    revoke_at(key.assertion("k1", |_| {})).await.assert_ok();
+
+    Ok(())
+}
+
 // ChatGPT signs with RS256 and offers `none` as well: either holds, but an assertion it sends must.
 #[laravel::test(app = common::create)]
 async fn an_agent_that_offers_both_may_sign_with_rsa_ed25519_or_not_at_all(app: Application) -> laravel::Result<()> {

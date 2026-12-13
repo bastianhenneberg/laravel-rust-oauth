@@ -3,7 +3,7 @@ import { type ReactNode } from 'react';
 import { OAuthUi, type OAuthTableProps } from '../vendor/oauth/ui';
 
 // A plain table in place of the application's: the tests check the pages, not how an application
-// draws its lists...
+// draws its lists.
 function DataTable<T extends object>({ label, columns, rows, rowKey, empty }: OAuthTableProps<T>) {
     return (
         <table aria-label={label}>

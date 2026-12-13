@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use laravel::db::{self, Json};
+use laravel::db::{self, Driver, Json};
 use laravel::http::client::reqwest::Url;
 use laravel::model::{create, model, update};
 use laravel::prelude::*;
@@ -122,7 +122,7 @@ pub(crate) struct Consent {
 
 /// A new authorization code for `client` and what the person allowed.
 pub(crate) async fn issue_code(client: &Client, consent: Consent) -> laravel::Result<PlainSecret> {
-    let (code, code_hash) = secret::generate(CODE_PREFIX);
+    let (code, code_hash) = secret::generate(CODE_PREFIX)?;
     create!(AuthorizationCode {
         code_hash,
         oauth_client_id: client.id,
@@ -194,9 +194,10 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             kind: code.holder_type.clone(),
             id: code.holder_id,
         };
-        // Asked again here: several pages answered at once each passed the count before any of them was exchanged.
+        // Asked again here, under the lock: several pages answered at once each passed the count before any of them
+        // was exchanged.
         let valid_since = (holders.people_valid_since)(holder.clone()).await?;
-        if Grant::count_lasting(&holder, valid_since).await? >= settings.max_grants_per_holder {
+        if Grant::count_lasting_locked(&holder, valid_since).await? >= settings.max_grants_per_holder {
             return Ok(Err(OAuthError::InvalidGrant));
         }
         let scopes = scope::from_names(&code.scopes.0, &settings);
@@ -429,7 +430,7 @@ impl Started {
     /// use, never past the grant.
     async fn tokens(&self, settings: &Settings, with_refresh_token: bool) -> laravel::Result<Tokens> {
         let refresh_token = if with_refresh_token {
-            let (plain, token_hash) = secret::generate(REFRESH_PREFIX);
+            let (plain, token_hash) = secret::generate(REFRESH_PREFIX)?;
             let idle = laravel::now()
                 .checked_add(i64::from(settings.refresh_token_idle_days).days())?
                 .timestamp();
@@ -485,6 +486,25 @@ impl Grant {
     /// How many grants `holder` gave that still last.
     pub(crate) async fn count_lasting(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<u64> {
         Self::lasting(holder, valid_since).count().await
+    }
+
+    /// [`count_lasting`](Self::count_lasting), under a lock that makes every other grant for `holder` wait until this
+    /// transaction ends. Postgres takes an advisory lock for the holder, which also holds while they have no grant yet;
+    /// MySQL and MariaDB lock the holder's grants and the gap where a new one would go; SQLite lets one transaction
+    /// write at a time.
+    pub(crate) async fn count_lasting_locked(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<u64> {
+        let lasting = Self::lasting(holder, valid_since);
+        match db::default_connection()?.driver() {
+            Driver::Postgres => {
+                let key = format!("oauth_grants:{}:{}", holder.kind, holder.id);
+                db::query!("SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))")
+                    .statement()
+                    .await?;
+                lasting.count().await
+            }
+            Driver::MySql | Driver::MariaDb => lasting.lock_for_update().count().await,
+            Driver::Sqlite => lasting.count().await,
+        }
     }
 
     /// The grants of `holder` that neither expired nor were given before `valid_since`, when its credentials last
@@ -608,7 +628,7 @@ pub(crate) fn is_resource(asked: &str, own: &str) -> bool {
         return true;
     }
     // A URL parser drops control characters at the ends and tabs and line breaks inside, which a resource doesn't
-    // hold...
+    // hold.
     if asked
         .chars()
         .any(|character| character.is_control() || character.is_whitespace())

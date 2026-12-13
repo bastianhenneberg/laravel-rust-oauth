@@ -46,7 +46,7 @@ pub async fn write(app: Section<App>, console: &mut Console) -> laravel::Result<
 ///
 /// Call it in a test of the application, so `cargo update` turns the suite red until `laravel oauth:ui` ran.
 ///
-/// ```ignore
+/// ```no_run
 /// #[test]
 /// fn the_pages_of_the_packages_are_current() {
 ///     laravel_rust_oauth::assert_ui_current("resources/js");

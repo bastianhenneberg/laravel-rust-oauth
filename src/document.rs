@@ -305,7 +305,9 @@ impl reqwest::dns::Resolve for PublicOnly {
 }
 
 /// Whether `address` is reachable on the public internet: none of the loopback, private, link-local, shared,
-/// documentation, benchmarking, multicast or reserved ranges, also not as an IPv6 form of one.
+/// documentation, benchmarking, multicast or reserved ranges, also not as an IPv6 form of one. A network's own NAT64
+/// (`64:ff9b:1::/48`, RFC 8215) and the retired 6to4 relays (`192.88.99.0/24`, RFC 7526) lead into a network, not to
+/// the internet.
 pub(crate) fn is_public(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => is_public_v4(address),
@@ -325,6 +327,7 @@ fn is_public_v4(address: Ipv4Addr) -> bool {
         || a == 0
         || (a == 100 && (64..128).contains(&b))
         || (a == 192 && b == 0 && c == 0)
+        || (a == 192 && b == 88 && c == 99)
         || (a == 198 && (18..20).contains(&b))
         || a >= 240)
 }
@@ -347,6 +350,7 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
         || address.is_loopback()
         || address.is_multicast()
         || segments[..4] == [0, 0, 0, 0]
+        || segments[..3] == [0x64, 0xff9b, 1]
         || (segments[0] & 0xfe00) == 0xfc00
         || (segments[0] & 0xffc0) == 0xfe80
         || (segments[0] & 0xffc0) == 0xfec0
@@ -532,6 +536,9 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:10.0.0.1",
             "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::5db8:d822",
+            "64:ff9b:1:abcd::1",
+            "192.88.99.1",
             "2002:7f00:1::1",
             "::127.0.0.1",
             "100::1",

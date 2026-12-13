@@ -24,17 +24,19 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Signed assertions (`private_key_jwt`).** An agent whose document offers `private_key_jwt` and names its keys by an HTTPS `jwks_uri` proves itself with a JWT it signs (RFC 7523), as ChatGPT does. RS256, PS256, ES256 and EdDSA are checked with [ring](https://crates.io/crates/ring); `none` and shared-key algorithms never. The assertion's `aud` is this server's issuer alone (RFC 10070), it lives at most five minutes, its `iss` and `sub` are the agent, and its `jti` works once. A header's `typ`, if there is one, names a JWT or a client assertion (`client-authentication+jwt`), never another kind of token such as an access token. The assertion names its key by `kid`, unless the set holds a single key for its algorithm. An agent that offers only `private_key_jwt` must sign every request to the token and revocation endpoints; one that offers `none` as well may leave the assertion out, but one it sends must hold.
 - **PKCE, exact addresses, the issuer.** S256 only; redirect URIs compared exactly, a loopback address on any port (RFC 8252); every answer carries `iss` (RFC 9207). A request whose agent or address can't be trusted is answered on the page and sent nowhere.
 - **Codes and refresh tokens work once.** A code lives a minute. A refresh token is replaced with every use, lives 30 days unused, and a grant ends after 90 days. A code or refresh token that comes back ends everything it gave (RFC 9700).
-- **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again.
+- **Never more than the person.** The consent page offers only what the person may give, and every refresh asks again. A request is answered once, even when its page is sent twice at the same moment, and the agents a person may connect are counted under a lock for the person when a code is exchanged.
 - **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`), as long as `may_use_tokens` of its holder says yes; otherwise the answer is `unauthorized_client`.
 - **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too. That includes a new password, once the person's `tokens_valid_since` says when it came (see [A new password](#a-new-password)).
-- **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and fails at the token and revocation endpoints 30 times a minute; one person sends the consent form 10 times an hour, whether it allows a request or comes back for a choice to fix. Past that the answer is `429` with `Retry-After`.
+- **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and sends 30 requests a minute to the token and revocation endpoints (`client_requests_per_minute`), each counted before anything is looked up, so guesses sent at once can't outrun the count; one person sends the consent form 10 times an hour, whether it allows a request or comes back for a choice to fix. Past that the answer is `429` with `Retry-After`. Each limit allows its number at once and then gives one back as its time passes, so 60 an hour is one every minute after the first 60.
+- **One issuer.** The server's issuer, the `iss` of every answer and the `aud` a signed assertion must name are `APP_URL`, whatever host a request names, so a request under another name of the server can't make it speak for that name.
 - **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour. An agent's key set the same way, at most 64 KiB, kept as its `Cache-Control` says between five minutes and a day; a key it doesn't know yet fetches the set once more. Every fetch counts, the first and one that fails as well: the key set at one `jwks_uri` is fetched at most once a minute, whatever it answers.
 
 ## Requirements
 
 - Rust 1.99 or newer
 - `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
-- `laravel-rust-api-tokens` 0.5, whose provider you register too: the package issues its tokens
+- `laravel-rust-api-tokens` 0.6, whose provider you register too: the package issues its tokens
+- `APP_URL` set to the address agents reach the application at: the issuer and the resource are under it
 - With `ui`: `laravel-rust-wayfinder` 0.3.2 in the application, its provider registered, for the pages' types
 
 | Feature | Default | What it does |
@@ -50,6 +52,8 @@ laravel oauth:ui
 ```
 
 The pages are built from your [shadcn/ui](https://ui.shadcn.com) components `alert`, `badge`, `button`, `checkbox`, `dialog` and `field`. While one is missing, the command writes nothing and names the ones to add.
+
+Without Inertia, leave out `ui` and `laravel oauth:ui`: `cargo add laravel-rust-oauth`, with `typescript` if your own pages are written in TypeScript. The same routes answer JSON then. `GET /oauth/authorize` with the agent's query answers the request as the consent page would show it, with its `authorization`; your page sends `{"authorization": …, "scopes": [the names kept]}` to `POST /oauth/authorize` and gets `{"redirect_to": …}`, where the browser goes next, or `DELETE /oauth/authorize` with the same `authorization` to refuse.
 
 ## 2. Register the provider
 
@@ -69,6 +73,9 @@ providers.add(
 | `refresh_token_idle_days(d)` | 30, at most as long as a grant |
 | `grant_days(d)` | 90: then the person agrees again |
 | `max_grants_per_holder(n)` | 20 agents a person may connect at once |
+| `client_requests_per_minute(n)` | 30 requests one address sends to the token and revocation endpoints |
+
+Agents that run on a provider's servers, such as the connectors of ChatGPT or Claude, reach your application from a few addresses for all of its people, and their refreshes count as well: raise `client_requests_per_minute` when they get `429`.
 
 ## 3. Migrate
 
@@ -122,7 +129,22 @@ The server answers while the feature flag `oauth` is on, which it is by default.
 laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
 ```
 
-`laravel_rust_oauth::menu().await?` lists the page of connected agents for your menu, and nothing while the server is off.
+`laravel_rust_oauth::menu().await?` lists the page of connected agents for your menu, with its label key, link and flag, and nothing while the server is off.
+
+## From an agent to the MCP endpoint
+
+With laravel-rust-mcp-access, a service account's client gets a token with its secret and calls the endpoint with it; an agent such as Claude Code does the same through the browser by itself:
+
+```sh
+laravel oauth:client "Nightly import" --acting-for service_account:7   # shows the client_id and, once, the secret
+curl -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials -d resource=https://app.example.com/mcp \
+    https://app.example.com/oauth/token                                # {"access_token": …, "expires_in": 3600, …}
+curl -H "Authorization: Bearer $ACCESS_TOKEN" -H 'Accept: application/json, text/event-stream' \
+    -H 'Content-Type: application/json' -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}' \
+    https://app.example.com/mcp
+```
+
+The token reaches what the service account may give, or the scopes the request names with `scope`.
 
 ## The pages
 
@@ -156,7 +178,21 @@ codes not yet exchanged are deleted.
 
 ## Translations
 
-The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; override any of it under the same key in your shared translations. The errors of registering and consenting are English sentences, listed in `MESSAGES` by a name with the prefix `oauth_`. The errors of the token endpoint are OAuth's codes, for programs.
+The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; override any of it under the same key in your shared translations. The errors of registering and consenting are English sentences. `MESSAGES` lists every one of them by a name with the prefix `oauth_`, such as `oauth_too_many_grants`: hand them to your translations and translate them under `validation.<name>`, by these names, not by their text, so a reworded message keeps its translation:
+
+```rust,ignore
+.with_localization_config(|localization| {
+    for (name, english) in laravel_rust_oauth::MESSAGES {
+        localization.add_validation_template(name, english);
+    }
+})
+```
+
+The German ones are in [README.de.md](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/README.de.md#übersetzungen). The errors of the token endpoint are OAuth's codes, for programs.
+
+## Updating
+
+After `cargo update`, run `laravel oauth:ui` with `ui`, so the pages in `resources/js` match the new version; `assert_ui_current` fails until you do, and `laravel migrate`, as a new version may bring a migration. A new minor version can change what your code uses: the [CHANGELOG](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/CHANGELOG.md) says under **Upgrading** what to do.
 
 ## Limitations
 
@@ -164,9 +200,9 @@ The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; overr
 - **No open registration.** Dynamic client registration (RFC 7591) isn't offered: MCP prefers metadata documents, and anyone could register a client otherwise.
 - **`private_key_jwt` only for metadata documents.** Clients you register authenticate with `client_secret_basic` or `client_secret_post`. A document's keys come from its `jwks_uri`; keys written into the document (`jwks`) aren't read, so such a document needs `none` as well. Replays are caught through the cache: give the application a cache every server shares, such as the database or Redis. Where an agent's keys are and whether it must sign is read from its document when a person connects it; an agent that changes its document keeps what it said before for its tokens until it is connected again.
 - **Opaque tokens.** No JWT: the resource asks the database, which ends a token the moment it is revoked.
-- **No step-up.** An agent that needs a scope it wasn't given asks the person again; `insufficient_scope` isn't answered yet.
-- **The agents' limit holds per request, not under a lock.** Codes of one person exchanged in the very same moment can each pass the count, so a person may end up one or two agents over it.
-- **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person starts the sign-in again.
+- **Step-up is the resource's.** This server gives what the person allows and nothing more. A resource that wants more answers `insufficient_scope` with the scope it needs, as laravel-rust-mcp-access does for a tool that writes; the agent asks the person again, here.
+- **The agents' limit holds per database.** A code is exchanged under an advisory lock for the person on PostgreSQL and a lock on the person's grants and the gap after them on MySQL and MariaDB, with their default isolation levels; SQLite writes one transaction at a time.
+- **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several servers, give the application a cache they share.
 - **The switch holds `true` or `false`.** The framework counts any other value stored for `oauth` in the `features` table as on, and replaces one that isn't JSON with the default, on. Change the switch only through the package or `laravel::feature`, never by hand in the table.
 
 ## Developing

@@ -50,6 +50,8 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
             - name: Check formatting
               run: cargo fmt --all --check
+            - name: American spelling
+              run: scripts/check-spelling.sh
             - name: Lint
               run: cargo clippy --all-targets --all-features --locked -- -D warnings
             - name: Test
@@ -237,6 +239,15 @@ jobs:
               with:
                   # The image brings Rust 1.85, too old for edition 2024 crates.
                   rust-version: '1.99'
+            - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+              with:
+                  toolchain: '1.99'
+            - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+              with:
+                  tool: cargo-shear@1.14.1
+            # A crate nothing uses, or a source file no `mod` line reaches.
+            - name: Unused crates and files
+              run: cargo shear --deny-warnings --locked
 
     # The pages that come with the `ui` feature, against plain stand-ins for an application's shadcn/ui components.
     frontend:

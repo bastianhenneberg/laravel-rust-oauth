@@ -48,18 +48,11 @@ pub async fn register(
 /// The holder `kind:key` names, if the application lets clients act for it and it exists.
 async fn holder_named(acting_for: &str) -> laravel::Result<Holder> {
     let unknown = || laravel::abort_with(404, format!("There is no holder `{acting_for}` a client may act for."));
-    let Some((kind, id)) = acting_for.rsplit_once(':') else {
+    let Ok(holder) = acting_for.parse::<Holder>() else {
         return Err(laravel::abort_with(
             422,
             format!("`{acting_for}` isn't a kind and key, such as `service_account:7`."),
         ));
-    };
-    let Ok(id) = id.parse::<i64>() else {
-        return Err(unknown());
-    };
-    let holder = Holder {
-        kind: kind.to_owned(),
-        id,
     };
     let Some(services) = laravel::resolve::<Holders>().await?.services else {
         return Err(unknown());
@@ -87,9 +80,7 @@ pub async fn list(console: &mut Console) -> laravel::Result<()> {
                 ClientKind::Document => "document",
                 ClientKind::Confidential => "confidential",
             };
-            let acting_for = client
-                .holder()
-                .map_or_else(String::new, |holder| format!("{}:{}", holder.kind, holder.id));
+            let acting_for = client.holder().map_or_else(String::new, |holder| holder.to_string());
             [client.client_id, client.name, kind.to_owned(), acting_for]
         })
         .collect();

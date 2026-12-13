@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust-oauth"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.99"
 description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."
@@ -43,7 +43,7 @@ typescript = ["dep:ts-rs"]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["database"] }
 # The tokens a client gets are API tokens of this package, bound to the resource it asked for: the MCP endpoint and
 # every other route that takes them check them as they check every token.
-laravel-rust-api-tokens = "0.5.2"
+laravel-rust-api-tokens = "0.6.0"
 # The framework logs through tracing (MIT) and brings it along: why a client's metadata document was refused.
 tracing = "0.1"
 # Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.
@@ -52,20 +52,19 @@ serde_json = "1"
 # What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't bring):
 # codes, refresh tokens and client secrets stored as SHA-256 in hex and compared in constant time, as for the API
 # tokens; a guessing IPv6 client counted by its /64; and `laravel oauth:ui` with `assert_ui_current`.
-laravel-rust-support = "0.1"
-# RustCrypto's sha2 (MIT/Apache-2.0) and dalek's subtle (BSD-3-Clause): PKCE's S256 is SHA-256 in BASE64URL
-# (RFC 7636 §4.6), compared in constant time.
+laravel-rust-support = "0.1.2"
+# RustCrypto's sha2 (MIT/Apache-2.0): PKCE's S256 is SHA-256 in BASE64URL (RFC 7636 §4.6), compared in constant time
+# with laravel-rust-support's `same_hash`.
 sha2 = "0.11"
-subtle = "2.6"
 # ring (Apache-2.0 AND ISC), already in every application through the framework's HTTP client (reqwest, rustls), so no
 # crate comes along: it checks the signature of a client's assertion (`private_key_jwt`, RFC 7523) with RSA PKCS #1 and
 # PSS, ECDSA on P-256 and Ed25519. A JWT crate would bring a second crypto stack: jsonwebtoken needs aws-lc-rs or the
 # RustCrypto RSA crate.
 ring = "0.17"
-# Come with the framework already: base64 (MIT/Apache-2.0) writes the BASE64URL of PKCE's challenge (RFC 7636 §4.2),
+# Come with the framework already, in the version it uses: base64 (MIT/Apache-2.0) writes the BASE64URL of PKCE's challenge (RFC 7636 §4.2),
 # servo's form_urlencoded (MIT/Apache-2.0) reads the token endpoint's form and writes the query of a redirect back to
 # the client.
-base64 = "0.22"
+base64 = "0.23"
 form_urlencoded = "1.2"
 # Come with the framework already (MIT): tokio resolves a client's host so that its metadata document is fetched
 # from public addresses alone, futures-core reads that document in pieces, so a large one is cut off early.
@@ -83,6 +82,8 @@ tokio = { version = "1", features = ["macros", "rt"] }
 # Already in the graph through reqwest, which the framework builds without a crypto provider and installs ring's in
 # the running application only.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# tower (MIT), axum's own: the boot's test sends a request through the router, as a server that boots late would.
+tower = { version = "0.5", features = ["util"] }
 laravel-rust = { version = "0.3.0", default-features = false, features = [
     "database",
     "database-postgres",

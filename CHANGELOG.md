@@ -4,6 +4,77 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.6.0 – 2026-12-13
+
+### Upgrading
+
+1. Update laravel-rust-api-tokens to 0.6, as its CHANGELOG says under **Upgrading**, and run `laravel oauth:ui` with
+   `ui`.
+2. Set `APP_URL` to the address agents reach the application at. The issuer, the `iss` of every answer and the `aud`
+   of a signed assertion are `APP_URL` now, not the host a request names: an agent that signs its assertions for
+   another name of the server gets `invalid_client` until it asks the metadata again.
+3. `MenuItem` is the one of laravel-rust-support, under the same path. It has a third field, `flag`, the feature flag
+   its page answers under; code that reads `label` and `href` keeps working.
+4. `PlainSecret` is the one of laravel-rust-support, under the same path, with `expose()` as before; its debug output
+   is `PlainSecret([removed])`.
+5. Translate the package's errors by their names under `validation.<name>`, such as `validation.oauth_too_many_grants`,
+   instead of by their English text (README, "Translations").
+6. Requests waiting for an answer on the consent page during the update are forgotten, as the session now keeps their
+   holder in the form `user:7`: the person starts the sign-in again.
+
+### Added
+
+- `OAuthServiceProvider::client_requests_per_minute(n)`: how many requests one address may send to the token and the
+  revocation endpoints a minute, 30 unless set. Agents on a provider's servers, such as the connectors of a chat
+  assistant, share a few addresses among all of an application's people.
+
+### Changed
+
+- Every request to the token and the revocation endpoints counts, 30 a minute per address (an IPv6 one by its /64),
+  before anything is looked up. Until now only a failure counted, after the lookup, so guesses sent at the same moment
+  were each looked up before any of them was counted. A client sending more than 30 requests a minute from one
+  address gets `429` with `Retry-After`; `client_requests_per_minute` on the provider sets another limit.
+- A consent page sent twice at the same moment gives one code: the other answer is the page's error that the request
+  has expired. Until now both read the request from the session before either removed it, and each got a code.
+- The agents a person may connect are counted under a lock for the person when a code is exchanged: an advisory lock
+  on PostgreSQL, a lock on the person's grants and the gap after them on MySQL and MariaDB. Codes exchanged at the
+  same moment could each pass the count before, and a person end up over the limit.
+- A misshapen setting of the provider, such as an access token's lifetime of 0 minutes, shows a client no more than a
+  server error; the text, which names the setting, goes to the log. Until now it was the answer's message.
+- Secrets, `client_id`s and consent requests are drawn with `random_token` of laravel-rust-support, which fails with an
+  error where the operating system has no randomness, instead of stopping the server.
+- `MESSAGES` comes from laravel-rust-support's `messages!`: the same names and texts, and a build fails on two
+  messages with the same text.
+- The holder a client acts for is read with `Holder`'s own form, `kind:key`, by `oauth:client --acting-for` and shown
+  in it by `oauth:clients`, as before.
+- The pages take the language of a locale written the way of Laravel (`de_DE`) as of BCP 47 (`de-DE`), and replace
+  each placeholder by its whole name, so `:count` no longer changes the start of `:counter`, and only those given.
+- `subtle` is no longer a dependency: PKCE compares with laravel-rust-support's `same_hash`. `base64` is 0.23, the
+  version the framework uses.
+
+### Security
+
+- The issuer, `iss` (RFC 9207) and the `aud` a signed assertion must name (RFC 7523) are `APP_URL`. Until now they
+  were built from the host a request named, so a request under another name of the server, such as a second domain
+  pointing at it, made the server name that host as its issuer, and accept assertions made out to it.
+- Metadata documents and key sets are no longer fetched from a network's own NAT64 prefix (`64:ff9b:1::/48`,
+  RFC 8215) or the retired 6to4 relays (`192.88.99.0/24`, RFC 7526), which lead into a network, not to the internet.
+
+### Documentation
+
+- The README shows a setup without Inertia, how to hand `MESSAGES` to the translations, an agent's way from a token to
+  the MCP endpoint with `client_credentials`, and what to do after `cargo update`.
+- The step-up limitation is the resource's: laravel-rust-mcp-access answers `insufficient_scope` for a tool that writes
+  since 0.8, and the agent asks the person again here. The README said it wasn't answered yet.
+- 0.4.4 was a patch release, yet refused a metadata document whose `token_endpoint_auth_methods_supported` lacks
+  `none`, one that earlier versions took as a public client: such an agent couldn't connect again until 0.5.0 served
+  one that signs with `private_key_jwt`.
+
+### Semver
+
+A minor release: laravel-rust-api-tokens 0.6, `MenuItem` with a third field, and the token and revocation endpoints
+counting every request.
+
 ## 0.5.0 – 2026-12-12
 
 ### Added

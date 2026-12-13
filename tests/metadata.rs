@@ -1,8 +1,12 @@
 mod common;
 
+use laravel::axum::body::{Body, to_bytes};
+use laravel::axum::http::Request;
+use laravel::axum::http::header::ACCEPT;
 use laravel::feature;
 use laravel::testing::prelude::*;
 use serde_json::json;
+use tower::ServiceExt;
 
 #[laravel::test(app = common::create)]
 async fn the_server_describes_itself_as_rfc_8414_and_mcp_ask(app: Application) -> laravel::Result<()> {
@@ -26,6 +30,24 @@ async fn the_server_describes_itself_as_rfc_8414_and_mcp_ask(app: Application) -
             "scopes_supported": ["notes", "admin", "mcp:write"],
             "client_id_metadata_document_supported": true,
             "authorization_response_iss_parameter_supported": true,
+        }));
+
+    Ok(())
+}
+
+// The issuer and the endpoints are APP_URL's whatever host a request names: a client compares the issuer with the `iss`
+// of its answer and names it as the `aud` of its assertion, and no request picks which server that is.
+#[laravel::test(app = common::create)]
+async fn the_issuer_is_app_urls_whatever_host_a_request_names(app: Application) -> laravel::Result<()> {
+    app.get("/.well-known/oauth-authorization-server")
+        .header("host", "tenant.localhost")
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "issuer": "http://localhost",
+            "authorization_endpoint": "http://localhost/oauth/authorize",
+            "token_endpoint": "http://localhost/oauth/token",
+            "revocation_endpoint": "http://localhost/oauth/revoke",
         }));
 
     Ok(())
@@ -87,6 +109,26 @@ async fn switched_off_the_server_and_its_pages_are_gone_and_come_back_as_they_we
         .assert_ok();
     assert_eq!(laravel_rust_oauth::menu().await?.len(), 1);
     app.assert_model_exists(&client).await;
+
+    Ok(())
+}
+
+// A router that boots at its first request answers it with the boot's error: the client gets no more than a server
+// error, and the text, which names the application's settings, stays in the log.
+#[laravel::test]
+async fn a_misshapen_setting_shows_a_client_no_more_than_a_server_error() -> laravel::Result<()> {
+    let app = common::configure(common::provider().access_token_minutes(0))
+        .with_env("APP_DEBUG", "false")
+        .create();
+    let request = Request::get("/.well-known/oauth-authorization-server")
+        .header(ACCEPT, "application/json")
+        .body(Body::empty())?;
+
+    let response = app.into_router().oneshot(request).await?;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = to_bytes(response.into_body(), usize::MAX).await?;
+    assert_eq!(body, r#"{"message":"Server Error"}"#);
 
     Ok(())
 }

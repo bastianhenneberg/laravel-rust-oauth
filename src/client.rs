@@ -15,6 +15,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use laravel_rust_api_tokens::{HasApiTokens, stored_holder_id};
+use laravel_rust_support::random_token;
 use serde::{Deserialize, Serialize};
 
 use crate::events::{ClientDeleted, ClientRegistered, ClientSecretRotated};
@@ -106,9 +107,13 @@ impl Client {
     /// A public client, such as an agent that can't keep a secret, which may be sent back to `redirect_uris`: HTTPS
     /// addresses, or `http://localhost`, `http://127.0.0.1` or `http://[::1]` with a path, on any port.
     ///
-    /// ```ignore
+    /// ```no_run
+    /// # use laravel_rust_oauth::Client;
+    /// # async fn example() -> laravel::Result<()> {
     /// let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
     /// println!("client_id: {}", new.client.client_id);
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn public(
         name: impl Into<String>,
@@ -207,7 +212,7 @@ impl Client {
     /// `404` for a client that isn't confidential, or when the secret can't be stored.
     pub async fn rotate_secret(&mut self) -> laravel::Result<PlainSecret> {
         laravel::abort_unless(self.kind == ClientKind::Confidential, 404)?;
-        let (plain, hash) = secret::generate(SECRET_PREFIX);
+        let (plain, hash) = secret::generate(SECRET_PREFIX)?;
         Box::pin(laravel::db::transaction(async |_| {
             update!(self {
                 secret_hash: Some(hash.clone())
@@ -275,7 +280,7 @@ impl PendingClient {
         }
         let (secret, secret_hash) = match self.kind {
             ClientKind::Confidential => {
-                let (plain, hash) = secret::generate(SECRET_PREFIX);
+                let (plain, hash) = secret::generate(SECRET_PREFIX)?;
                 (Some(plain), Some(hash))
             }
             _ => (None, None),
@@ -283,7 +288,7 @@ impl PendingClient {
 
         let client = Box::pin(laravel::db::transaction(async |_| {
             let client = create!(Client {
-                client_id: format!("oauth_{}", laravel::str::random(24)),
+                client_id: format!("oauth_{}", random_token(24)?),
                 name: name.clone(),
                 kind: self.kind,
                 secret_hash: secret_hash.clone(),

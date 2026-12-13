@@ -9,10 +9,13 @@ use laravel::feature::{RequireFeature, flag};
 /// token. Clients and grants stay, and are there again once it is back on. Tokens already issued are API tokens and
 /// keep working until they expire, as the API tokens' switch decides; revoke them there to end them sooner.
 ///
-/// ```ignore
+/// ```no_run
 /// use laravel::feature;
 ///
+/// # async fn example() -> laravel::Result<()> {
 /// feature::deactivate(laravel_rust_oauth::authorization_server).await?;
+/// # Ok(())
+/// # }
 /// ```
 #[flag(name = "oauth")]
 pub fn authorization_server() -> bool {

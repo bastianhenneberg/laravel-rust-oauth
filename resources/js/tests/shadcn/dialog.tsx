@@ -1,6 +1,6 @@
 import { type ComponentProps, type ReactNode } from 'react';
 
-// One dialog at a time in a test, so its title can name it by a fixed id...
+// One dialog at a time in a test, so its title can name it by a fixed id.
 export function Dialog({
     open,
     children,

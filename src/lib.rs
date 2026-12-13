@@ -16,6 +16,7 @@
 //! Metadata Document, which MCP prefers), as public clients the application registers, or as confidential clients
 //! acting for a holder of their own, such as a service account, which get tokens with their secret and no browser.
 //! There is no open registration.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(
     missing_docs,
     missing_debug_implementations,
@@ -144,6 +145,16 @@ impl OAuthServiceProvider {
         self
     }
 
+    /// How many requests one address may send to the token and the revocation endpoints a minute, an IPv6 one by its
+    /// /64: 30 unless set. Every request counts, before anything is looked up. Agents that run on a provider's servers,
+    /// such as the connectors of a chat assistant, reach the application from a few addresses for all of its people:
+    /// raise it when they get `429`.
+    #[must_use]
+    pub fn client_requests_per_minute(mut self, requests: u32) -> Self {
+        self.settings.client_requests_per_minute = requests;
+        self
+    }
+
     /// Keep a client that described itself by a document for `age` without a grant; 24 hours unless set. Its row only
     /// keeps the document, fetched again on its next request anyway. The package deletes older ones every day with
     /// `oauth:prune`.
@@ -185,8 +196,10 @@ impl ServiceProvider for OAuthServiceProvider {
 /// while [`authorization_server`] is on. They bring the framework's `Authenticate` with them, so whoever isn't
 /// signed in signs in first and comes back. Mount them among the application's web routes:
 ///
-/// ```ignore
-/// routing.web(|route| route.group(laravel_rust_oauth::routes));
+/// ```no_run
+/// # fn web(route: &mut laravel::routing::Router) {
+/// route.group(laravel_rust_oauth::routes);
+/// # }
 /// ```
 pub fn routes(route: &mut Router) {
     route
@@ -206,13 +219,15 @@ pub fn routes(route: &mut Router) {
 /// The server's metadata at `/.well-known/oauth-authorization-server`, the token endpoint at `/oauth/token` and revocation at `/oauth/revoke`, answering while [`authorization_server`]
 /// is on. Mount them at the root, without a session or CSRF check, such as among the API routes without a prefix:
 ///
-/// ```ignore
+/// ```no_run
+/// # fn api(route: &mut laravel::routing::Router) {
 /// route.group(laravel_rust_oauth::client_routes);
+/// # }
 /// ```
 ///
 /// They are open on purpose: a client proves itself on every request with its credentials, a code or a refresh token
-/// (RFC 6749, section 2.3), and no session would know it. Failed client authentications and unknown codes or refresh
-/// tokens are limited to 30 a minute per address.
+/// (RFC 6749, section 2.3), and no session would know it. The token and revocation endpoints take 30 requests a minute
+/// per address, each counted before anything is looked up.
 pub fn client_routes(route: &mut Router) {
     route.middleware(switch::while_switched_on()).group(|route| {
         route.get("/.well-known/oauth-authorization-server", endpoints::metadata);
@@ -224,3 +239,7 @@ pub fn client_routes(route: &mut Router) {
             .middleware(Throttle::per_minute(120).bucket("oauth"));
     });
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -4,8 +4,8 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use laravel_rust_support::same_hash;
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 /// Whether `challenge` can be an `S256` challenge: the BASE64URL of a SHA-256, 43 characters without padding.
 pub(crate) fn is_challenge(challenge: &str) -> bool {
@@ -27,7 +27,7 @@ pub(crate) fn verifies(verifier: &str, challenge: &str) -> bool {
     }
     let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier));
 
-    computed.as_bytes().ct_eq(challenge.as_bytes()).into()
+    same_hash(challenge, &computed)
 }
 
 #[cfg(test)]

@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use laravel::cache;
 use laravel::http::client::reqwest::Url;
 use laravel::http::header::{CACHE_CONTROL, X_FRAME_OPTIONS};
 #[cfg(feature = "ui")]
@@ -20,7 +21,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
-use laravel_rust_support::ClientKey;
+use laravel_rust_support::{ClientKey, random_token};
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};
@@ -55,7 +56,7 @@ const APPROVALS_PER_HOUR: u32 = 10;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {
     client: i64,
-    holder: (String, i64),
+    holder: Holder,
     redirect_uri: String,
     state: Option<String>,
     code_challenge: String,
@@ -184,13 +185,13 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
         return refuse(OAuthError::AccessDenied);
     };
 
-    let authorization = laravel::str::random(32);
+    let authorization = random_token(32)?;
     keep_waiting(
         &session,
         authorization.clone(),
         Pending {
             client: client.id,
-            holder: (person.holder.kind.clone(), person.holder.id),
+            holder: person.holder.clone(),
             redirect_uri: back.redirect_uri,
             state: back.state,
             code_challenge: code_challenge.clone(),
@@ -243,12 +244,7 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
     let Some(person) = (holders.signed_in)(&request, &asked).await? else {
         return Ok(untrusted(&request, Untrusted::Expired));
     };
-    if person.holder
-        != (Holder {
-            kind: pending.holder.0.clone(),
-            id: pending.holder.1,
-        })
-    {
+    if person.holder != pending.holder {
         return Ok(untrusted(&request, Untrusted::Expired));
     }
     let approvals = format!("oauth:approve:{}:{}", person.holder.kind, person.holder.id);
@@ -269,6 +265,12 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
     }
     if Grant::count_lasting(&person.holder, person.tokens_valid_since).await? >= settings.max_grants_per_holder {
         invalid!(scopes => TOO_MANY_GRANTS);
+    }
+    // The session's copy of the request is read before either of two approvals sent at once writes it back, so the
+    // cache decides which one answers it: the other gets no second code.
+    let answering = format!("oauth:answered:{}", form.authorization);
+    if !cache::add(&answering, true, WAITS_MINUTES.minutes()).await? {
+        return Ok(untrusted(&request, Untrusted::Expired));
     }
 
     answered(&session, &form.authorization);

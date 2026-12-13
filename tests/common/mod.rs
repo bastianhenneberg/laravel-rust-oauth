@@ -1,5 +1,5 @@
 // A test application with people and service accounts, the API tokens, and the authorization server for one
-// resource at `/mcp`. Its helpers may `expect`: a failed setup should fail the test loudly...
+// resource at `/mcp`. Its helpers may `expect`: a failed setup should fail the test loudly.
 #![cfg(test)]
 #![allow(dead_code, reason = "each test file uses a part of the helpers")]
 

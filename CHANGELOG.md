@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.6.1 – 2026-12-13
+
+### Upgrading
+
+1. With `ui`, run `laravel oauth:ui` after raising the version: the pages' translation changed, and
+   `assert_ui_current` fails until the application's copy is the new one.
+
+### Fixed
+
+- The pages take English for a language they have no texts in, whatever the locale is called. A locale named like a
+  property every JavaScript object has, such as `constructor`, broke the page.
+
+### Documentation
+
+- What a listener with `at_dispatch` does outside the database, such as a mail sent or a request to another service,
+  isn't undone when an exchange the database ended for a deadlock starts again: the README and the events say so, and
+  that such things belong in a listener without `at_dispatch`, which runs after the commit.
+
 ## 0.6.0 – 2026-12-13
 
 ### Upgrading

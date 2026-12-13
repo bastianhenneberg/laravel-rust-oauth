@@ -36,7 +36,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - Rust 1.99 oder neuer
 - `laravel-rust` 0.3 mit einem Datenbanktreiber und der Tabelle `features` (`laravel::feature::table!()`), getestet mit PostgreSQL
 - `laravel-rust-api-tokens` 0.6, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
-- `APP_URL` gesetzt auf die Adresse, unter der Agenten die Anwendung erreichen: Aussteller und Ressource liegen darunter
+- `APP_URL` gesetzt auf die Adresse, unter der Agenten die Anwendung erreichen, ohne Pfad: Aussteller und Ressource liegen darunter, die Metadaten unter `/.well-known/oauth-authorization-server` ihres Hosts
 - Mit `ui`: `laravel-rust-wayfinder` 0.3.2 in der Anwendung, sein Provider eingetragen, für die Typen der Seiten
 
 | Feature | Standard | Was es tut |
@@ -161,7 +161,7 @@ Die Seiten lesen ihre Props aus `@/wayfinder/pages`, das `laravel wayfinder:gene
 
 ## Ereignisse
 
-`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token.
+`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token. Ein Einlösen, das die Datenbank wegen eines Deadlocks beendet, beginnt von vorn: Ein Listener, der in der Transaktion handelt, läuft dann noch einmal, und was er dort schrieb, wird mit dem Versuch davor zurückgenommen.
 
 ## Ein neues Passwort
 
@@ -211,8 +211,10 @@ Nach `cargo update` führst du mit `ui` `laravel oauth:ui` aus, damit die Seiten
 - **`private_key_jwt` nur für Beschreibungsdokumente.** Eingetragene Clients melden sich mit `client_secret_basic` oder `client_secret_post` an. Die Schlüssel eines Dokuments kommen aus seiner `jwks_uri`; Schlüssel im Dokument selbst (`jwks`) werden nicht gelesen, ein solches Dokument braucht also auch `none`. Wiederholungen fängt der Cache: Gib der Anwendung einen Cache, den alle Server teilen, etwa die Datenbank oder Redis. Wo die Schlüssel eines Agenten liegen und ob er signieren muss, wird aus seinem Dokument gelesen, wenn eine Person ihn verbindet; ändert ein Agent sein Dokument, gilt für seine Tokens das Alte, bis er neu verbunden wird.
 - **Undurchsichtige Tokens.** Kein JWT: Die Ressource fragt die Datenbank, so endet ein Token im Moment des Widerrufs.
 - **Step-up ist Sache der Ressource.** Dieser Server gibt, was die Person erlaubt, und nicht mehr. Eine Ressource, die mehr will, antwortet `insufficient_scope` mit dem Scope, den sie braucht, wie laravel-rust-mcp-access bei einem Werkzeug, das schreibt; der Agent fragt die Person erneut, hier.
-- **Die Grenze der Agenten gilt je Datenbank.** Ein Code wird unter einer Advisory-Sperre für die Person eingelöst auf PostgreSQL und unter einer Sperre auf den Grants der Person und der Lücke danach auf MySQL und MariaDB, mit deren voreingestellten Isolationsstufen; SQLite schreibt eine Transaktion nach der anderen.
+- **Die Grenze der Agenten gilt je Datenbank.** Ein Code wird unter einer Advisory-Sperre für die Person eingelöst auf PostgreSQL und unter einer Sperre auf den Grants der Person und der Lücke danach auf MySQL und MariaDB, mit deren voreingestellten Isolationsstufen; SQLite schreibt eine Transaktion nach der anderen. Ein Einlösen, das die Datenbank wegen eines Deadlocks beendet, beginnt von vorn, bis zu dreimal, und antwortet dann `503` `temporarily_unavailable` mit `Retry-After`.
 - **Anfragen warten in der Session.** Höchstens zehn warten zugleich, jede eine halbe Stunde. Weil die Session nach jeder Anfrage ganz zurückgeschrieben wird, können zwei Tabs, die die Zustimmungsseite im selben Augenblick öffnen, eine ihrer Anfragen verlieren; die Person startet die Anmeldung neu. Eine Seite, die im selben Augenblick zweimal abgeschickt wird, gibt über den Cache einen Code: Gib der Anwendung bei mehreren Servern einen Cache, den sie teilen.
+- **Adressen, hinter denen ein anderes Netz liegt.** Dokumente und Schlüssel werden nur von globalen Adressen abgeholt, und eine IPv4-Adresse im bekannten Präfix von NAT64 oder in 6to4 entscheidet selbst. Ein eigenes NAT64-Präfix des Netzbetreibers sieht aus wie jede globale Adresse: Erreicht der Server IPv4 darüber, bleibt sein eigenes IPv4-Netz auf diesem Weg erreichbar.
+- **Der Schalter hält `true` oder `false`.** Das Framework zählt jeden anderen Wert, der für `oauth` in der Tabelle `features` steht, als an und ersetzt einen, der kein JSON ist, durch den Standard, an. Ändere den Schalter nur über das Paket oder `laravel::feature`, nie von Hand in der Tabelle.
 
 ## Entwickeln
 

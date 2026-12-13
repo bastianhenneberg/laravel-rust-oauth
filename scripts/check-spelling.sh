@@ -6,8 +6,7 @@ set -euo pipefail
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 british='\b\w*(recognis|organis|authoris|normalis|serialis|initialis|colour|behaviour|favour|neighbour|licence|centre|catalogue)\w*|\b(cancell|labell)(ed|ing)\b'
 
-if git -C "$root" grep -n -i -E "$british" -- src tests README.md Cargo.toml resources/js \
-    ':!resources/js/tests/i18n.test.ts' ':!resources/js/**/i18n.test.ts'; then
+if git -C "$root" grep -n -i -E "$british" -- src tests README.md Cargo.toml resources/js; then
     echo "British spelling above; write it the American way." >&2
     exit 1
 fi

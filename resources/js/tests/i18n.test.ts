@@ -2,25 +2,13 @@ import { usePage } from '@inertiajs/react';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { messages, useTranslation } from '../vendor/oauth/i18n';
-
-// The package writes American English: a British spelling among its texts is a slip.
-const BRITISH =
-    /\b\w*(recognis|organis|authoris|normalis|colour|behaviour|favour|neighbour|licence|cancell(ed|ing)|centre)\w*/i;
+import { useTranslation } from '../vendor/oauth/i18n';
 
 function translationIn(locale: string, translations = {}) {
     vi.mocked(usePage).mockReturnValue({ props: { locale, translations } } as unknown as ReturnType<typeof usePage>);
 
     return renderHook(() => useTranslation()).result.current;
 }
-
-describe('the English texts', () => {
-    it('use American spelling', () => {
-        const british = Object.entries(messages.en).filter(([, text]) => BRITISH.test(text));
-
-        expect(british).toEqual([]);
-    });
-});
 
 describe('the translation', () => {
     it('takes the language of a locale written the way of Laravel or of BCP 47', () => {

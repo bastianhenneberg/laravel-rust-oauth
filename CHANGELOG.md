@@ -21,6 +21,9 @@ All notable changes to this project are documented here. The format follows
    instead of by their English text (README, "Translations").
 6. Requests waiting for an answer on the consent page during the update are forgotten, as the session now keeps their
    holder in the form `user:7`: the person starts the sign-in again.
+7. Check `client_requests_per_minute`. Every request to the token and revocation endpoints counts now, answered or not,
+   30 a minute per address unless the provider says otherwise: agents that run on their provider's servers, such as
+   the connectors of a chat assistant, share few addresses and may need more.
 
 ### Added
 
@@ -38,7 +41,11 @@ All notable changes to this project are documented here. The format follows
   has expired. Until now both read the request from the session before either removed it, and each got a code.
 - The agents a person may connect are counted under a lock for the person when a code is exchanged: an advisory lock
   on PostgreSQL, a lock on the person's grants and the gap after them on MySQL and MariaDB. Codes exchanged at the
-  same moment could each pass the count before, and a person end up over the limit.
+  same moment could each pass the count before, and a person end up over the limit. When MySQL or MariaDB end an
+  exchange for a deadlock, as with a person's first two agents connected at once, it starts again, up to three times;
+  after that the client gets `503` `temporarily_unavailable` with `Retry-After` instead of a server error. RFC 6749
+  names that code only for the authorization endpoint; a client that doesn't know it still reads the `503` and
+  `Retry-After` of HTTP.
 - A misshapen setting of the provider, such as an access token's lifetime of 0 minutes, shows a client no more than a
   server error; the text, which names the setting, goes to the log. Until now it was the answer's message.
 - Secrets, `client_id`s and consent requests are drawn with `random_token` of laravel-rust-support, which fails with an
@@ -59,11 +66,17 @@ All notable changes to this project are documented here. The format follows
   pointing at it, made the server name that host as its issuer, and accept assertions made out to it.
 - Metadata documents and key sets are no longer fetched from a network's own NAT64 prefix (`64:ff9b:1::/48`,
   RFC 8215) or the retired 6to4 relays (`192.88.99.0/24`, RFC 7526), which lead into a network, not to the internet.
+- IPv6 addresses are fetched from only where they are global unicast (`2000::/3`), outside the IETF's protocol
+  assignments (`2001::/23`, among them Teredo) and the documentation ranges (`2001:db8::/32`, `3fff::/20`, RFC 9637).
+  Until now every IPv6 address not on a list of special ranges counted as public, such as `5f00::/16` (SRv6, RFC
+  9602) or what IANA hasn't assigned yet.
 
 ### Documentation
 
 - The README shows a setup without Inertia, how to hand `MESSAGES` to the translations, an agent's way from a token to
   the MCP endpoint with `client_credentials`, and what to do after `cargo update`.
+- The README says that `APP_URL` has no path, as the metadata are at the root of its host, and that a NAT64 prefix of
+  the network operator's own can't be told from a global address.
 - The step-up limitation is the resource's: laravel-rust-mcp-access answers `insufficient_scope` for a tool that writes
   since 0.8, and the agent asks the person again here. The README said it wasn't answered yet.
 - 0.4.4 was a patch release, yet refused a metadata document whose `token_endpoint_auth_methods_supported` lacks

@@ -3,8 +3,9 @@
 //! For the application's listeners, such as an audit log. None carries a secret, a code or a token.
 //!
 //! Each is dispatched inside the transaction that makes the change. Listen with `#[listener(at_dispatch)]` to act in
-//! that transaction, so the change and what the listener writes are kept or undone together. None says who acted: a
-//! listener reads that from where it runs, as the request, command or job.
+//! that transaction, so the change and what the listener writes are kept or undone together. An exchange of a code that
+//! the database ends for a deadlock starts again, and such a listener runs once more. None says who acted: a listener
+//! reads that from where it runs, as the request, command or job.
 
 use laravel::event::Event;
 use laravel::time::Timestamp;

@@ -1,7 +1,7 @@
 //! The errors of the token and revocation endpoints as OAuth writes them (RFC 6749 §5.2), and those an authorization
 //! request sends back to its client (§4.1.2.1).
 
-use laravel::http::header::{CACHE_CONTROL, PRAGMA, WWW_AUTHENTICATE};
+use laravel::http::header::{CACHE_CONTROL, PRAGMA, RETRY_AFTER, WWW_AUTHENTICATE};
 use laravel::prelude::*;
 use serde::Serialize;
 
@@ -21,6 +21,8 @@ pub(crate) enum OAuthError {
     InvalidTarget,
     AccessDenied,
     UnsupportedResponseType,
+    /// The database ended the request's transaction again and again for a deadlock: sending it once more works.
+    TemporarilyUnavailable,
 }
 
 #[derive(Serialize)]
@@ -43,6 +45,7 @@ impl OAuthError {
             OAuthError::InvalidTarget => "invalid_target",
             OAuthError::AccessDenied => "access_denied",
             OAuthError::UnsupportedResponseType => "unsupported_response_type",
+            OAuthError::TemporarilyUnavailable => "temporarily_unavailable",
         }
     }
 
@@ -50,12 +53,15 @@ impl OAuthError {
     pub(crate) fn description(self) -> Option<&'static str> {
         match self {
             OAuthError::InvalidRequest(description) => Some(description),
+            OAuthError::TemporarilyUnavailable => {
+                Some("Another request was being answered at the same moment; send this one again.")
+            }
             _ => None,
         }
     }
 
-    /// The answer of the token or revocation endpoint: `401` for a client that couldn't be authenticated, `400`
-    /// otherwise, never cached.
+    /// The answer of the token or revocation endpoint: `401` for a client that couldn't be authenticated, `503` with
+    /// `Retry-After` for one to send again, `400` otherwise, never cached.
     pub(crate) fn into_response(self) -> Response {
         let body = Body {
             error: self.code(),
@@ -63,6 +69,7 @@ impl OAuthError {
         };
         let status = match self {
             OAuthError::InvalidClient { .. } => StatusCode::UNAUTHORIZED,
+            OAuthError::TemporarilyUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::BAD_REQUEST,
         };
         let response = (status, Json(body))
@@ -74,7 +81,23 @@ impl OAuthError {
             OAuthError::InvalidClient { basic: true } => {
                 response.with_header(WWW_AUTHENTICATE, r#"Basic realm="oauth""#)
             }
+            OAuthError::TemporarilyUnavailable => response.with_header(RETRY_AFTER, "1"),
             _ => response,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_to_send_again_is_a_503_with_retry_after() {
+        let response = OAuthError::TemporarilyUnavailable.into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[RETRY_AFTER], "1");
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        assert_eq!(OAuthError::TemporarilyUnavailable.code(), "temporarily_unavailable");
     }
 }

@@ -36,7 +36,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - Rust 1.99 or newer
 - `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
 - `laravel-rust-api-tokens` 0.6, whose provider you register too: the package issues its tokens
-- `APP_URL` set to the address agents reach the application at: the issuer and the resource are under it
+- `APP_URL` set to the address agents reach the application at, without a path: the issuer and the resource are under it, and the metadata are at `/.well-known/oauth-authorization-server` of its host
 - With `ui`: `laravel-rust-wayfinder` 0.3.2 in the application, its provider registered, for the pages' types
 
 | Feature | Default | What it does |
@@ -161,7 +161,7 @@ The pages read their props from `@/wayfinder/pages`, which `laravel wayfinder:ge
 
 ## Events
 
-`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token.
+`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token. An exchange the database ends for a deadlock starts again: a listener that acts in the transaction then runs once more, and what it wrote there is undone with the attempt before.
 
 ## A new password
 
@@ -201,8 +201,9 @@ After `cargo update`, run `laravel oauth:ui` with `ui`, so the pages in `resourc
 - **`private_key_jwt` only for metadata documents.** Clients you register authenticate with `client_secret_basic` or `client_secret_post`. A document's keys come from its `jwks_uri`; keys written into the document (`jwks`) aren't read, so such a document needs `none` as well. Replays are caught through the cache: give the application a cache every server shares, such as the database or Redis. Where an agent's keys are and whether it must sign is read from its document when a person connects it; an agent that changes its document keeps what it said before for its tokens until it is connected again.
 - **Opaque tokens.** No JWT: the resource asks the database, which ends a token the moment it is revoked.
 - **Step-up is the resource's.** This server gives what the person allows and nothing more. A resource that wants more answers `insufficient_scope` with the scope it needs, as laravel-rust-mcp-access does for a tool that writes; the agent asks the person again, here.
-- **The agents' limit holds per database.** A code is exchanged under an advisory lock for the person on PostgreSQL and a lock on the person's grants and the gap after them on MySQL and MariaDB, with their default isolation levels; SQLite writes one transaction at a time.
+- **The agents' limit holds per database.** A code is exchanged under an advisory lock for the person on PostgreSQL and a lock on the person's grants and the gap after them on MySQL and MariaDB, with their default isolation levels; SQLite writes one transaction at a time. An exchange the database ends for a deadlock starts again, up to three times, and then answers `503` `temporarily_unavailable` with `Retry-After`.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several servers, give the application a cache they share.
+- **Addresses that hide another network.** Documents and keys are fetched only from global addresses, and an IPv4 address inside NAT64's well-known prefix or 6to4 decides for itself. A NAT64 prefix of the network operator's own looks like any global address: where the server reaches IPv4 through one, its own IPv4 network stays reachable that way.
 - **The switch holds `true` or `false`.** The framework counts any other value stored for `oauth` in the `features` table as on, and replaces one that isn't JSON with the default, on. Change the switch only through the package or `laravel::feature`, never by hand in the table.
 
 ## Developing

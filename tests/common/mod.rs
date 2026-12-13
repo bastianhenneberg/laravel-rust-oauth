@@ -155,6 +155,12 @@ pub fn provider() -> OAuthServiceProvider {
 }
 
 pub fn configure(oauth: OAuthServiceProvider) -> ApplicationBuilder {
+    on_its_own_connections(oauth).refresh_database()
+}
+
+/// The test application on the database at `DATABASE_URL` itself, each request on a connection of its own from the
+/// pool, as the application runs: without `refresh_database`, whose test runs every query on one connection.
+pub fn on_its_own_connections(oauth: OAuthServiceProvider) -> ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_migrations(migrations())
@@ -215,7 +221,6 @@ pub fn configure(oauth: OAuthServiceProvider) -> ApplicationBuilder {
             ("SESSION_DRIVER", "memory"),
             ("CACHE_STORE", "database"),
         ])
-        .refresh_database()
 }
 
 /// Where `Authenticate` sends a guest's browser.

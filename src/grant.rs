@@ -156,7 +156,10 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     let settings = laravel::resolve::<Settings>().await?;
     let holders = *laravel::resolve::<Holders>().await?;
 
-    Box::pin(db::transaction(async |_| {
+    // MySQL and MariaDB lock the gap where a person's first grant would go: two first codes exchanged at once each take
+    // that lock, and each waits for the other to insert. The database ends one of them, which starts again and counts
+    // the other's grant.
+    let exchanged = Box::pin(db::transaction_with_attempts(EXCHANGE_ATTEMPTS, async |_| {
         let Some(mut code) = AuthorizationCode::query()
             .filter(AuthorizationCode::code_hash.eq(SecretHash::of(asked.code)))
             .filter(AuthorizationCode::oauth_client_id.eq(client.id))
@@ -223,7 +226,28 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
 
         Ok(Ok(grant.tokens(&settings, true).await?))
     }))
-    .await
+    .await;
+
+    match exchanged {
+        Err(error) if is_deadlock(&error) => Ok(Err(OAuthError::TemporarilyUnavailable)),
+        exchanged => exchanged,
+    }
+}
+
+/// How often an exchange is tried when the database ends it for a deadlock.
+const EXCHANGE_ATTEMPTS: u32 = 3;
+
+/// Whether the database ended the transaction for a deadlock or a serialization failure.
+fn is_deadlock(error: &laravel::Error) -> bool {
+    error
+        .downcast_ref::<db::DatabaseError>()
+        .and_then(db::DatabaseError::as_server_error)
+        .is_some_and(|server| {
+            matches!(
+                server.kind,
+                db::ErrorKind::Deadlock | db::ErrorKind::SerializationFailure
+            )
+        })
 }
 
 /// `grant_type=client_credentials`: a confidential client gets a token for its own holder, as far as the holder may

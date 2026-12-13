@@ -346,16 +346,14 @@ fn is_public_v6(address: Ipv6Addr) -> bool {
         return is_public_v4(Ipv4Addr::from((u32::from(segments[1]) << 16) | u32::from(segments[2])));
     }
 
-    !(address.is_unspecified()
-        || address.is_loopback()
-        || address.is_multicast()
-        || segments[..4] == [0, 0, 0, 0]
-        || segments[..3] == [0x64, 0xff9b, 1]
-        || (segments[0] & 0xfe00) == 0xfc00
-        || (segments[0] & 0xffc0) == 0xfe80
-        || (segments[0] & 0xffc0) == 0xfec0
-        || (segments[0] == 0x2001 && segments[1] == 0x0db8)
-        || (segments[0] == 0x0100 && segments[1..4] == [0, 0, 0]))
+    // Only global unicast (2000::/3) is fetched from: what IANA assigns later outside it stays out until it is listed
+    // here. Inside it, the IETF's protocol assignments (2001::/23, among them Teredo and benchmarking) and the
+    // documentation ranges (2001:db8::/32, 3fff::/20) are no agent's server.
+    let [first, second, ..] = segments;
+    (first & 0xe000) == 0x2000
+        && !(first == 0x2001 && second < 0x0200)
+        && !(first == 0x2001 && second == 0x0db8)
+        && !(first == 0x3fff && second < 0x1000)
 }
 
 #[cfg(test)]
@@ -508,7 +506,15 @@ mod tests {
 
     #[test]
     fn only_public_addresses_are_fetched_from() {
-        for public in ["93.184.216.34", "1.1.1.1", "2606:4700::1111", "2002:5db8:d822::1"] {
+        for public in [
+            "93.184.216.34",
+            "1.1.1.1",
+            "2606:4700::1111",
+            "2a00:1450:4001::1",
+            "2002:5db8:d822::1",
+            "2001:200::1",
+            "3fff:1000::1",
+        ] {
             assert!(is_public(public.parse().unwrap()), "{public}");
         }
         for internal in [
@@ -542,6 +548,15 @@ mod tests {
             "2002:7f00:1::1",
             "::127.0.0.1",
             "100::1",
+            "2001::1",
+            "2001:2::1",
+            "2001:1ff::1",
+            "3fff::1",
+            "3fff:fff::1",
+            "5f00::1",
+            "4000::1",
+            "1::1",
+            "64:ff9b:0:0:1::1",
         ] {
             assert!(!is_public(internal.parse().unwrap()), "{internal}");
         }

@@ -161,7 +161,7 @@ The pages read their props from `@/wayfinder/pages`, which `laravel wayfinder:ge
 
 ## Events
 
-`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token. An exchange the database ends for a deadlock starts again: a listener that acts in the transaction then runs once more, and what it wrote there is undone with the attempt before.
+`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason, dispatched inside the transaction that makes the change. None carries a secret, a code or a token. An exchange the database ends for a deadlock starts again: a listener that acts in the transaction then runs once more, and what it wrote there is undone with the attempt before. What it did outside the database, such as a mail sent or a request to another service, isn't undone: do such things in a listener without `at_dispatch`, which runs after the commit.
 
 ## A new password
 

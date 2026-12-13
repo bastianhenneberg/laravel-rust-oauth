@@ -117,7 +117,7 @@ export function useTranslation() {
         locale: language,
         // `:count` and `:counter` are two placeholders, so each is replaced by its whole name.
         t: (key: MessageKey, replace: Record<string, string | number> = {}) =>
-            (shared(translations, key) ?? (messages[language] ?? en)[key]).replace(
+            (shared(translations, key) ?? (Object.hasOwn(messages, language) ? messages[language] : en)[key]).replace(
                 /:(\w+)/g,
                 (placeholder, name: string) => (Object.hasOwn(replace, name) ? String(replace[name]) : placeholder),
             ),

@@ -161,7 +161,7 @@ Die Seiten lesen ihre Props aus `@/wayfinder/pages`, das `laravel wayfinder:gene
 
 ## Ereignisse
 
-`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token. Ein Einlösen, das die Datenbank wegen eines Deadlocks beendet, beginnt von vorn: Ein Listener, der in der Transaktion handelt, läuft dann noch einmal, und was er dort schrieb, wird mit dem Versuch davor zurückgenommen.
+`ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` und `GrantRevoked` mit dem Grund, ausgelöst in der Transaktion, die die Änderung macht. Keines trägt ein Geheimnis, einen Code oder ein Token. Ein Einlösen, das die Datenbank wegen eines Deadlocks beendet, beginnt von vorn: Ein Listener, der in der Transaktion handelt, läuft dann noch einmal, und was er dort schrieb, wird mit dem Versuch davor zurückgenommen. Was er außerhalb der Datenbank tat, etwa eine gesendete Mail oder eine Anfrage an einen anderen Dienst, wird nicht zurückgenommen: Tu so etwas in einem Listener ohne `at_dispatch`, der nach dem Commit läuft.
 
 ## Ein neues Passwort
 

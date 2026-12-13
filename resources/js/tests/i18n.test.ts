@@ -26,6 +26,14 @@ describe('the translation', () => {
         expect(t('oauth.connections.limit', { counter: 1 })).toBe('Up to :count agents, 1 so far.');
     });
 
+    it('falls back to English for a language it has no texts in, whatever its name', () => {
+        for (const locale of ['fr', 'constructor', 'toString', '__proto__']) {
+            expect(translationIn(locale).t('oauth.connections.limit', { count: 3 })).toBe(
+                'You can connect up to 3 agents.',
+            );
+        }
+    });
+
     it('replaces only the placeholders it is given', () => {
         const { t } = translationIn('en', { oauth: { connections: { limit: 'Up to :count agents, :constructor' } } });
 

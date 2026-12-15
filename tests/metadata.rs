@@ -54,8 +54,8 @@ async fn the_issuer_is_app_urls_whatever_host_a_request_names(app: Application) 
 }
 
 fn without_service_accounts() -> Application {
-    let provider = laravel_rust_oauth::OAuthServiceProvider::new::<common::User>(|| common::RESOURCE.to_owned())
-        .scopes([common::NOTES]);
+    let provider =
+        laravel_rust_oauth::OAuthServiceProvider::new::<common::User>(common::resource).scopes([common::NOTES]);
 
     common::configure(provider).create()
 }

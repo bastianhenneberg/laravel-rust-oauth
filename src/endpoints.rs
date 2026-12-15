@@ -10,8 +10,7 @@ use std::collections::HashMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use laravel::config::app::App;
-use laravel::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, PRAGMA};
+use laravel::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, PRAGMA, VARY};
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel_rust_api_tokens::ApiToken;
@@ -28,20 +27,11 @@ use crate::scope;
 use crate::secret::SecretHash;
 use crate::settings::Settings;
 
-/// The server's issuer identifier: `APP_URL`, without a trailing slash (RFC 8414 §2), whatever host a request names. A
-/// client compares it with the `iss` of the authorization response (RFC 9207) and names it as the `aud` of its assertion
-/// (RFC 7523): one that followed the request's host would let a request choose which server it speaks to.
-pub(crate) fn issuer() -> String {
-    let config = laravel::config();
-
-    config.section::<App>().url.trim_end_matches('/').to_owned()
-}
-
-/// `url`, one of the server's own, under the [issuer] instead of the host the request named.
-fn at_issuer(url: String) -> String {
+/// `url`, one of the server's own, under `issuer` instead of the host the request named.
+fn at_issuer(url: String, issuer: &str) -> String {
     let requested = laravel::url::to("/");
     match url.strip_prefix(requested.trim_end_matches('/')) {
-        Some(path) => format!("{}{path}", issuer()),
+        Some(path) => format!("{issuer}{path}"),
         None => url,
     }
 }
@@ -74,11 +64,12 @@ pub async fn metadata() -> laravel::Result<Response> {
         grant_types.push("client_credentials");
     }
     let methods = ["none", "client_secret_basic", "client_secret_post", "private_key_jwt"];
+    let issuer = settings.issuer();
     let metadata = Metadata {
-        issuer: issuer(),
-        authorization_endpoint: at_issuer(route!(crate::authorize::show)?),
-        token_endpoint: at_issuer(route!(token)?),
-        revocation_endpoint: at_issuer(route!(revoke)?),
+        authorization_endpoint: at_issuer(route!(crate::authorize::show)?, &issuer),
+        token_endpoint: at_issuer(route!(token)?, &issuer),
+        revocation_endpoint: at_issuer(route!(revoke)?, &issuer),
+        issuer,
         response_types_supported: ["code"],
         response_modes_supported: ["query"],
         grant_types_supported: grant_types,
@@ -96,9 +87,12 @@ pub async fn metadata() -> laravel::Result<Response> {
         authorization_response_iss_parameter_supported: true,
     };
 
+    // The issuer follows the host, which behind a trusted proxy is the forwarded one: a shared cache keeps one copy
+    // per forwarded host too, as it does per `Host`.
     Ok(Json(metadata)
         .into_response()
-        .with_header(CACHE_CONTROL, "public, max-age=3600"))
+        .with_header(CACHE_CONTROL, "public, max-age=3600")
+        .with_header(VARY, "X-Forwarded-Host"))
 }
 
 /// `POST /oauth/token`: tokens for a code, a refresh token or, for a confidential client, its own credentials.
@@ -127,7 +121,7 @@ async fn exchange(request: &Request) -> laravel::Result<Result<grant::Tokens, OA
         Err(error) => return Ok(Err(error)),
     };
     let resource = form.get("resource");
-    if resource.is_some_and(|resource| !grant::is_resource(resource, &(settings.resource)())) {
+    if resource.is_some_and(|resource| !grant::is_resource(resource, &settings.resource())) {
         return Ok(Err(OAuthError::InvalidTarget));
     }
 
@@ -171,7 +165,7 @@ async fn exchange(request: &Request) -> laravel::Result<Result<grant::Tokens, OA
                 },
                 None => settings.scopes.clone(),
             };
-            grant::client_credentials(&client, scopes, &(settings.resource)()).await
+            grant::client_credentials(&client, scopes, &settings.resource()).await
         }
         Some("authorization_code" | "refresh_token" | "client_credentials") => Ok(Err(OAuthError::UnauthorizedClient)),
         Some(_) => Ok(Err(OAuthError::UnsupportedGrantType)),

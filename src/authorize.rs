@@ -26,7 +26,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};
 use crate::document;
-use crate::endpoints::issuer;
 use crate::error::OAuthError;
 use crate::grant::{self, Consent, Grant};
 use crate::holders::{Holder, Holders, Person};
@@ -63,6 +62,8 @@ struct Pending {
     resource: String,
     scopes: Vec<String>,
     asked_at: Timestamp,
+    /// The issuer the request was made to: an answer sent under another host's is no answer to it.
+    issuer: String,
 }
 
 /// The requests in `session` still waiting for an answer.
@@ -92,8 +93,13 @@ fn keep_waiting(session: &Session, authorization: String, pending: Pending) {
     session.put(PENDING, waiting);
 }
 
-fn answered(session: &Session, authorization: &str) -> Option<Pending> {
+/// Takes the request `authorization` out of `session`, as the answer under `issuer` to it; none when it isn't waiting
+/// or was made to another issuer, which keeps waiting for its own answer.
+fn answered(session: &Session, authorization: &str, issuer: &str) -> Option<Pending> {
     let mut waiting = waiting(session);
+    if waiting.get(authorization)?.issuer != issuer {
+        return None;
+    }
     let pending = waiting.remove(authorization);
     session.put(PENDING, waiting);
 
@@ -144,6 +150,7 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
     let back = Back {
         redirect_uri: redirect_uri.clone(),
         state: query.get("state").cloned(),
+        issuer: settings.issuer(),
     };
     // Anyone may publish a client's document and its addresses: sending its errors back before the person saw this
     // page would turn a link to this server into a link to anywhere (RFC 9700 §4.11.2).
@@ -167,7 +174,7 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
     if query.get("code_challenge_method").map(String::as_str) != Some("S256") {
         return refuse(OAuthError::InvalidRequest("The code_challenge_method must be S256."));
     }
-    let resource = (settings.resource)();
+    let resource = settings.resource();
     if query
         .get("resource")
         .is_some_and(|asked| !grant::is_resource(asked, &resource))
@@ -198,6 +205,7 @@ pub async fn show(session: Session, request: Request) -> laravel::Result<Respons
             resource,
             scopes: scope::names(&scopes),
             asked_at: laravel::now().timestamp(),
+            issuer: settings.issuer(),
         },
     );
     let consent = ShownConsent::new(authorization, &client, redirect_uri, &scopes, &person, &settings)?;
@@ -236,7 +244,11 @@ pub struct Approval {
 pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
     let settings = laravel::resolve::<Settings>().await?;
-    let Some(pending) = waiting(&session).remove(&form.authorization) else {
+    let issuer = settings.issuer();
+    let Some(pending) = waiting(&session)
+        .remove(&form.authorization)
+        .filter(|pending| pending.issuer == issuer)
+    else {
         return Ok(untrusted(&request, Untrusted::Expired));
     };
     let asked = scope::from_names(&pending.scopes, &settings);
@@ -273,7 +285,7 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
         return Ok(untrusted(&request, Untrusted::Expired));
     }
 
-    answered(&session, &form.authorization);
+    answered(&session, &form.authorization, &issuer);
     let consent = Consent {
         holder: person.holder,
         redirect_uri: pending.redirect_uri.clone(),
@@ -285,6 +297,7 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
     let back = Back {
         redirect_uri: pending.redirect_uri,
         state: pending.state,
+        issuer,
     };
 
     back.to(&request, &[("code", code.expose())])
@@ -303,12 +316,14 @@ pub struct Refusal {
 /// `DELETE /oauth/authorize`: the person refuses; the browser goes back to the client with `access_denied`.
 pub async fn destroy(session: Session, input: ValidRequest<Refusal>) -> laravel::Result<Response> {
     let (form, request) = input.into_parts();
-    let Some(pending) = answered(&session, &form.authorization) else {
+    let issuer = laravel::resolve::<Settings>().await?.issuer();
+    let Some(pending) = answered(&session, &form.authorization, &issuer) else {
         return Ok(untrusted(&request, Untrusted::Expired));
     };
     let back = Back {
         redirect_uri: pending.redirect_uri,
         state: pending.state,
+        issuer,
     };
 
     back.with_error(&request, OAuthError::AccessDenied)
@@ -327,11 +342,12 @@ fn parameters(query: &str) -> Option<HashMap<String, String>> {
     Some(parameters)
 }
 
-/// Where the browser goes back to: the client's redirect URI, with its `state`.
+/// Where the browser goes back to: the client's redirect URI, with its `state` and the server's issuer.
 #[derive(Clone)]
 struct Back {
     redirect_uri: String,
     state: Option<String>,
+    issuer: String,
 }
 
 impl Back {
@@ -354,7 +370,7 @@ impl Back {
         if let Some(state) = &self.state {
             query.append_pair("state", state);
         }
-        query.append_pair("iss", &issuer());
+        query.append_pair("iss", &self.issuer);
         let location = query.finish().to_string();
 
         #[cfg(feature = "ui")]

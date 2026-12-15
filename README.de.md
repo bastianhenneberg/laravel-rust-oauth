@@ -27,7 +27,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Dienstkonten ohne Browser.** Ein vertraulicher Client, der für einen eigenen Inhaber handelt, bekommt Tokens mit seinem Geheimnis (`client_credentials`), solange `may_use_tokens` seines Inhabers Ja sagt; sonst lautet die Antwort `unauthorized_client`.
 - **Sofort beendet.** Auf der Seite der verbundenen Agenten trennt die Person einen Agenten; wird sein Token irgendwo widerrufen, endet er ebenso. Das gilt auch für ein neues Passwort, sobald das `tokens_valid_since` der Person sagt, wann es kam (siehe [Ein neues Passwort](#ein-neues-passwort)).
 - **Gezähltes Raten.** Ein Client (ein IPv6-Client nach seinem /64) öffnet die Zustimmungsseite 60-mal in der Stunde und schickt 30 Anfragen in der Minute an den Token- und den Widerrufs-Endpunkt (`client_requests_per_minute`), jede gezählt, bevor etwas nachgeschlagen wird, so dass gleichzeitig geschickte Rateversuche der Zählung nicht davonlaufen; eine Person schickt das Zustimmungsformular 10-mal in der Stunde ab, ob es eine Anfrage erlaubt oder mit einer Auswahl zum Verbessern zurückkommt. Darüber lautet die Antwort `429` mit `Retry-After`. Jede Grenze erlaubt ihre Zahl auf einmal und gibt danach einen Versuch zurück, wie ihre Zeit vergeht; 60 pro Stunde heißt also nach den ersten 60 einer jede Minute.
-- **Ein Aussteller.** Der Aussteller des Servers, das `iss` jeder Antwort und das `aud`, das eine signierte Zusicherung nennen muss, sind `APP_URL`, welchen Host eine Anfrage auch nennt; so bringt eine Anfrage unter einem anderen Namen des Servers ihn nicht dazu, für diesen Namen zu sprechen.
+- **Ein Aussteller je Host, dem du vertraust.** Der Aussteller des Servers, das `iss` jeder Antwort und das `aud`, das eine signierte Zusicherung nennen muss, sind `APP_URL`, und unter einem Host, den du mit `trust_hosts` nennst, etwa dem eines Mandanten, dieser Host. Jeder andere Host, den eine Anfrage nennt, bekommt den von `APP_URL`; so bringt eine Anfrage unter einem anderen Namen des Servers ihn nicht dazu, für diesen Namen zu sprechen.
 - **Signierte Assertions (`private_key_jwt`).** Ein Agent, dessen Dokument `private_key_jwt` anbietet und seine Schlüssel über eine HTTPS-`jwks_uri` nennt, weist sich mit einem JWT aus, das er signiert (RFC 7523), wie ChatGPT. Geprüft werden RS256, PS256, ES256 und EdDSA mit [ring](https://crates.io/crates/ring), `none` und Algorithmen mit gemeinsamem Schlüssel nie. Das `aud` der Assertion ist allein der Issuer dieses Servers (RFC 10070), sie lebt höchstens fünf Minuten, `iss` und `sub` sind der Agent, und ihre `jti` gilt einmal. Ein `typ` im Header nennt, wenn es da ist, ein JWT oder eine Client-Assertion (`client-authentication+jwt`), nie eine andere Art Token wie ein Access-Token. Die Assertion nennt ihren Schlüssel per `kid`, außer der Satz hat nur einen Schlüssel für ihren Algorithmus. Ein Agent, der nur `private_key_jwt` anbietet, muss jede Anfrage an Token- und Widerrufs-Endpunkt signieren; einer, der auch `none` anbietet, darf die Assertion weglassen, aber eine gesendete muss stimmen.
 - **Geschütztes Abrufen.** Ein Beschreibungsdokument wird per HTTPS nur von öffentlichen Adressen geholt, ohne Weiterleitung und Proxy, höchstens 5 KiB in 5 Sekunden, und eine Stunde behalten. Der Schlüsselsatz eines Agenten ebenso, höchstens 64 KiB, behalten, wie sein `Cache-Control` sagt, zwischen fünf Minuten und einem Tag; ein noch unbekannter Schlüssel holt den Satz noch einmal. Jeder Abruf zählt, der erste und ein fehlgeschlagener ebenso: der Schlüsselsatz unter einer `jwks_uri` wird höchstens einmal pro Minute geholt, was sie auch antwortet.
 
@@ -36,7 +36,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - Rust 1.99 oder neuer
 - `laravel-rust` 0.3 mit einem Datenbanktreiber und der Tabelle `features` (`laravel::feature::table!()`), getestet mit PostgreSQL
 - `laravel-rust-api-tokens` 0.6, dessen Provider du ebenfalls einträgst: Das Paket stellt dessen Tokens aus
-- `APP_URL` gesetzt auf die Adresse, unter der Agenten die Anwendung erreichen, ohne Pfad: Aussteller und Ressource liegen darunter, die Metadaten unter `/.well-known/oauth-authorization-server` ihres Hosts
+- `APP_URL` gesetzt auf die Adresse, unter der Agenten die Anwendung erreichen, ohne Pfad: Aussteller und Ressource liegen darunter, die Metadaten unter `/.well-known/oauth-authorization-server` ihres Hosts, außer eine Anfrage nennt einen Host, dem du [vertraust](#mehrere-hosts)
 - Mit `ui`: `laravel-rust-wayfinder` 0.3.2 in der Anwendung, sein Provider eingetragen, für die Typen der Seiten
 
 | Feature | Standard | Was es tut |
@@ -74,8 +74,25 @@ providers.add(
 | `grant_days(d)` | 90: dann stimmt die Person erneut zu |
 | `max_grants_per_holder(n)` | 20 Agenten, die eine Person gleichzeitig verbinden darf |
 | `client_requests_per_minute(n)` | 30 Anfragen, die eine Adresse an den Token- und den Widerrufs-Endpunkt schickt |
+| `trust_hosts([...])` | keiner: Der Aussteller ist unter jedem Host `APP_URL` (siehe [Mehrere Hosts](#mehrere-hosts)) |
 
 Agenten, die auf den Servern eines Anbieters laufen, etwa die Connectors von ChatGPT oder Claude, erreichen deine Anwendung für alle ihre Personen von wenigen Adressen aus, und ihre Erneuerungen zählen mit: Erhöhe `client_requests_per_minute`, wenn sie `429` bekommen.
+
+### Mehrere Hosts
+
+Eine Anwendung, die neben dem Host von `APP_URL` unter eigenen Hosts antwortet, etwa einem je Mandant, nennt sie wie beim `trust_hosts` des Frameworks: einen Namen, `*.` und einen Namen für dessen Subdomains, oder `*` für jeden Host. Ein Port entfällt, ein Name außerhalb von ASCII steht in Punycode (`xn--…`).
+
+```rust,ignore
+OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
+    .trust_hosts(["*.tenants.example.com", "shop.example.org"])
+```
+
+Eine Anfrage für einen von ihnen spricht als eigener Server: Ihr Aussteller ist dieser Host mit dem Schema von `APP_URL`, kleingeschrieben, ohne Punkt am Ende und mit Port nur, wenn er nicht der des Schemas ist, so hat ein Host genau einen Aussteller; die Ressource ist die, die `new` aus diesem Aussteller macht, und die Metadaten nennen die Endpunkte darunter. Hinter einem Proxy, dem das Framework vertraut (`trust_proxies`), zählt der Host, den er weiterreicht, genauso geprüft. Jeder andere Host bekommt Aussteller und Ressource von `APP_URL`.
+
+> [!WARNING]
+> Nenne `*` nur, wenn vor dem Server schon etwas jeden anderen Host abgewiesen hat, wie [laravel-rust-multi-tenant](https://crates.io/crates/laravel-rust-multi-tenant) einen Host, den kein Mandant hat. Sonst lässt jeder, der einen anderen `Host` schickt, den Server sich als diesen Host beschreiben, ein Angriff über den `Host`-Header.
+
+Wo die Tabellen des Servers liegen, entscheidet das Paket nicht: Mit einer Datenbank je Mandant gehören dessen Clients, Freigaben und Tokens dem Mandanten.
 
 ## 3. Migrieren
 

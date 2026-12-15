@@ -2,16 +2,20 @@
 
 use std::time::Duration;
 
+use laravel::config::app::App;
 use laravel_rust_api_tokens::Ability;
+
+use crate::host::TrustedHosts;
 
 /// The provider's choices, registered as a service.
 #[derive(Debug, Clone)]
 pub(crate) struct Settings {
     /// The scopes a client may ask for: abilities of the API tokens, in the order the consent page shows them.
     pub(crate) scopes: Vec<Ability>,
-    /// The one resource tokens are issued for, such as the MCP endpoint, asked for when it is needed: its URL comes
-    /// from the application's configuration.
-    pub(crate) resource: fn() -> String,
+    /// The one resource tokens of an issuer are for, such as the MCP endpoint: given the issuer of the request.
+    pub(crate) resource: fn(&str) -> String,
+    /// The hosts besides `APP_URL`'s under which the server is an issuer of its own.
+    pub(crate) trusted_hosts: TrustedHosts,
     pub(crate) access_token_minutes: u32,
     pub(crate) refresh_token_idle_days: u16,
     pub(crate) grant_days: u16,
@@ -22,10 +26,11 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    pub(crate) fn new(resource: fn() -> String) -> Self {
+    pub(crate) fn new(resource: fn(&str) -> String) -> Self {
         Self {
             scopes: Vec::new(),
             resource,
+            trusted_hosts: TrustedHosts::default(),
             access_token_minutes: 60,
             refresh_token_idle_days: 30,
             grant_days: 90,
@@ -34,6 +39,23 @@ impl Settings {
             keep_unused_clients_for: Duration::from_hours(24),
             prune_at: "03:29".to_owned(),
         }
+    }
+
+    /// The server's issuer identifier for this request (RFC 8414 §2): `APP_URL` without a trailing slash, or the host
+    /// the request names when the application [trusts](crate::OAuthServiceProvider::trust_hosts) it, such as a
+    /// tenant's. A client compares it with the `iss` of the authorization response (RFC 9207) and names it as the `aud`
+    /// of its assertion (RFC 7523): one that followed any host a request names would let a request choose which server
+    /// it speaks to.
+    pub(crate) fn issuer(&self) -> String {
+        let config = laravel::config();
+
+        self.trusted_hosts
+            .issuer(&config.section::<App>().url, &laravel::url::to("/"))
+    }
+
+    /// The one resource the tokens of this request's [issuer](Self::issuer) open.
+    pub(crate) fn resource(&self) -> String {
+        (self.resource)(&self.issuer())
     }
 
     /// The declared scope named `name`.
@@ -92,7 +114,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             scopes: vec![NOTES],
-            ..Settings::new(|| "https://example.com/mcp".to_owned())
+            ..Settings::new(|issuer| format!("{issuer}/mcp"))
         }
     }
 
@@ -103,7 +125,7 @@ mod tests {
 
     #[test]
     fn nonsense_stops_the_boot() {
-        let without_scopes = Settings::new(String::new);
+        let without_scopes = Settings::new(str::to_owned);
         let twice = Settings {
             scopes: vec![NOTES, Ability::new("notes", "Notizen")],
             ..settings()

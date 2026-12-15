@@ -54,7 +54,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             scopes: vec![NOTES, ADMIN, WRITE],
-            ..Settings::new(String::new)
+            ..Settings::new(str::to_owned)
         }
     }
 

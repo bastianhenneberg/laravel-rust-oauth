@@ -108,7 +108,10 @@ fn the_database_is_named_in_the_url_without_losing_its_parameters() {
         database_url_named("mysql://root:secret@db:3306/laravel?ssl-mode=disabled&a=b/c", "other"),
         "mysql://root:secret@db:3306/other?ssl-mode=disabled&a=b/c"
     );
-    assert_eq!(database_url_named("mariadb://root@db/laravel", "other"), "mariadb://root@db/other");
+    assert_eq!(
+        database_url_named("mariadb://root@db/laravel", "other"),
+        "mariadb://root@db/other"
+    );
 }
 
 #[test]

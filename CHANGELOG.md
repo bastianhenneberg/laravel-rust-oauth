@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.7.0 – 2026-12-15
+
+### Upgrading
+
+1. `OAuthServiceProvider::new` takes the resource as `fn(&str) -> String`, which gets the server's issuer for the
+   request, `APP_URL` unless the request names a host you trust, without a trailing slash. laravel-rust-mcp-access
+   0.10 has its `resource` in that shape; until then, or for a resource of your own, write
+   `OAuthServiceProvider::new::<User>(|issuer| format!("{issuer}/mcp"))`.
+2. Nothing else changes until you name hosts with `trust_hosts`: the issuer and the resource stay `APP_URL`'s under
+   every host.
+
+### Added
+
+- `trust_hosts`: the server is an issuer of its own under each host the application names, as for the framework's
+  `trust_hosts`, such as a tenant's. A request for a trusted host gets that host as its issuer, in the metadata, the
+  `iss` of every answer and the `aud` a signed assertion must name, written one way (`APP_URL`'s scheme, lower case,
+  no dot at the end, a port only when it isn't the scheme's own), and the resource under it; every other host keeps
+  `APP_URL`'s. `*` is for an application that turns every other host away before the server, as
+  laravel-rust-multi-tenant does.
+
+### Changed
+
+- The metadata are cached with `Vary: X-Forwarded-Host`: their issuer follows the host, which behind a trusted proxy
+  is the forwarded one.
+- A request waiting for the person's answer keeps the issuer it was made to. An approval or refusal sent under another
+  host, as a session shared across tenants' hosts allows, is answered as one for an expired request, and the request
+  keeps waiting under its own host.
+
+### Tests
+
+- The test of the first grants exchanged at once makes a database of its own per process, so runs at the same time on
+  one server don't share it, and drops the ones earlier runs left that nobody is connected to. Its URL keeps
+  parameters such as `?ssl-mode=…`.
+
 ## 0.6.1 – 2026-12-13
 
 ### Upgrading

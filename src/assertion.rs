@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};
 use crate::document;
-use crate::endpoints::issuer;
+use crate::settings::Settings;
 
 /// The `client_assertion_type` of a signed JSON Web Token (RFC 7523 §2.2).
 pub(crate) const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -150,8 +150,9 @@ pub(crate) async fn verify(assertion: &Assertion<'_>, client: &Client) -> larave
     if !assertion.header.typ.as_deref().is_none_or(is_assertion_type) {
         return Ok(Err("its typ names another kind of token"));
     }
+    let issuer = laravel::resolve::<Settings>().await?.issuer();
     let now = laravel::now().timestamp().as_second();
-    let expires = match checked_claims(&assertion.claims, &client.client_id, &issuer(), now) {
+    let expires = match checked_claims(&assertion.claims, &client.client_id, &issuer, now) {
         Ok(expires) => expires,
         Err(reason) => return Ok(Err(reason)),
     };

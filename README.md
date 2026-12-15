@@ -28,7 +28,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - **Service accounts without a browser.** A confidential client acting for a holder of your own gets tokens with its secret (`client_credentials`), as long as `may_use_tokens` of its holder says yes; otherwise the answer is `unauthorized_client`.
 - **Ended at once.** People disconnect an agent on the page of connected agents; revoking its token anywhere ends it too. That includes a new password, once the person's `tokens_valid_since` says when it came (see [A new password](#a-new-password)).
 - **Counted guessing.** One client (an IPv6 one by its /64) opens the consent page 60 times an hour and sends 30 requests a minute to the token and revocation endpoints (`client_requests_per_minute`), each counted before anything is looked up, so guesses sent at once can't outrun the count; one person sends the consent form 10 times an hour, whether it allows a request or comes back for a choice to fix. Past that the answer is `429` with `Retry-After`. Each limit allows its number at once and then gives one back as its time passes, so 60 an hour is one every minute after the first 60.
-- **One issuer.** The server's issuer, the `iss` of every answer and the `aud` a signed assertion must name are `APP_URL`, whatever host a request names, so a request under another name of the server can't make it speak for that name.
+- **One issuer per host you trust.** The server's issuer, the `iss` of every answer and the `aud` a signed assertion must name are `APP_URL`, and under a host you name with `trust_hosts`, such as a tenant's, that host. Any other host a request names gets `APP_URL`'s, so a request under another name of the server can't make it speak for that name.
 - **Guarded fetching.** A metadata document is fetched over HTTPS from public addresses only, without redirects or a proxy, at most 5 KiB in 5 seconds, and kept for an hour. An agent's key set the same way, at most 64 KiB, kept as its `Cache-Control` says between five minutes and a day; a key it doesn't know yet fetches the set once more. Every fetch counts, the first and one that fails as well: the key set at one `jwks_uri` is fetched at most once a minute, whatever it answers.
 
 ## Requirements
@@ -36,7 +36,7 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 - Rust 1.99 or newer
 - `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
 - `laravel-rust-api-tokens` 0.6, whose provider you register too: the package issues its tokens
-- `APP_URL` set to the address agents reach the application at, without a path: the issuer and the resource are under it, and the metadata are at `/.well-known/oauth-authorization-server` of its host
+- `APP_URL` set to the address agents reach the application at, without a path: the issuer and the resource are under it, and the metadata are at `/.well-known/oauth-authorization-server` of its host, unless a request names a host you [trust](#several-hosts)
 - With `ui`: `laravel-rust-wayfinder` 0.3.2 in the application, its provider registered, for the pages' types
 
 | Feature | Default | What it does |
@@ -74,8 +74,25 @@ providers.add(
 | `grant_days(d)` | 90: then the person agrees again |
 | `max_grants_per_holder(n)` | 20 agents a person may connect at once |
 | `client_requests_per_minute(n)` | 30 requests one address sends to the token and revocation endpoints |
+| `trust_hosts([...])` | none: the issuer is `APP_URL` under every host (see [Several hosts](#several-hosts)) |
 
 Agents that run on a provider's servers, such as the connectors of ChatGPT or Claude, reach your application from a few addresses for all of its people, and their refreshes count as well: raise `client_requests_per_minute` when they get `429`.
+
+### Several hosts
+
+An application that answers under hosts of its own besides `APP_URL`'s, such as one per tenant, names them as for the framework's `trust_hosts`: a name, `*.` and a name for its subdomains, or `*` for every host. A port is left out, and a name outside ASCII is written in Punycode (`xn--…`).
+
+```rust,ignore
+OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
+    .trust_hosts(["*.tenants.example.com", "shop.example.org"])
+```
+
+A request for one of them speaks as a server of its own: its issuer is that host with `APP_URL`'s scheme, in lower case, without a dot at its end and with a port only when it isn't the scheme's own, so a host has exactly one issuer; the resource is the one `new` makes of that issuer, and the metadata name the endpoints under it. Behind a proxy the framework trusts (`trust_proxies`), the host it forwards counts, checked the same way. Every other host gets `APP_URL`'s issuer and resource.
+
+> [!WARNING]
+> Name `*` only when something before the server has turned every other host away, as [laravel-rust-multi-tenant](https://crates.io/crates/laravel-rust-multi-tenant) does with a host no tenant has. Otherwise anyone who sends another `Host` has the server describe itself as that host, an attack on the `Host` header.
+
+Where the server's tables are, the package doesn't decide: with a database per tenant, its clients, grants and tokens are the tenant's.
 
 ## 3. Migrate
 

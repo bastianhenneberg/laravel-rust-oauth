@@ -143,8 +143,9 @@ impl inertia::Middleware for Pages {
     }
 }
 
-fn resource() -> String {
-    RESOURCE.to_owned()
+/// The endpoint under the issuer, as the MCP endpoint names itself: [`RESOURCE`] under `APP_URL`.
+pub fn resource(issuer: &str) -> String {
+    format!("{issuer}/mcp")
 }
 
 pub fn provider() -> OAuthServiceProvider {

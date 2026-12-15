@@ -358,6 +358,44 @@ async fn an_assertion_names_app_urls_issuer_under_any_host(app: Application) -> 
     Ok(())
 }
 
+fn with_tenants() -> Application {
+    common::configure(common::provider().trust_hosts(["*.tenants.localhost"])).create()
+}
+
+// Under a host the application trusts, the audience is that host's issuer, and no other.
+#[laravel::test(app = with_tenants)]
+async fn at_a_trusted_host_an_assertion_names_that_hosts_issuer(app: Application) -> laravel::Result<()> {
+    let key = Signer::ec();
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with("agent.example.com/oauth/jwks.json", key_set(&[key.jwk("k1")]));
+    code(&app).await?;
+    let revoke_at = |host: &'static str, assertion: String| {
+        app.post("/oauth/revoke").header("host", host).form([
+            ("token", "nothing".to_owned()),
+            ("client_assertion_type", ASSERTION_TYPE.to_owned()),
+            ("client_assertion", assertion),
+        ])
+    };
+    let for_audience = |audience: &'static str| {
+        key.assertion("k1", |claims| {
+            claims["aud"] = json!(audience);
+        })
+    };
+
+    refused(&revoke_at("a.tenants.localhost", key.assertion("k1", |_| {})).await);
+    refused(&revoke_at("a.tenants.localhost", for_audience("http://b.tenants.localhost")).await);
+    refused(&revoke_at("localhost", for_audience("http://a.tenants.localhost")).await);
+    revoke_at("a.tenants.localhost", for_audience("http://a.tenants.localhost"))
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
 // ChatGPT signs with RS256 and offers `none` as well: either holds, but an assertion it sends must.
 #[laravel::test(app = common::create)]
 async fn an_agent_that_offers_both_may_sign_with_rsa_ed25519_or_not_at_all(app: Application) -> laravel::Result<()> {

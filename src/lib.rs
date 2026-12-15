@@ -36,6 +36,7 @@ mod error;
 pub mod events;
 mod grant;
 mod holders;
+mod host;
 mod listeners;
 mod menu;
 mod messages;
@@ -90,9 +91,11 @@ pub struct OAuthServiceProvider {
 
 impl OAuthServiceProvider {
     /// The provider for an application whose people are `U`, issuing tokens for the one resource `resource` names,
-    /// such as the URL of its MCP endpoint. It is asked for when needed, so it may come from the configuration.
+    /// such as the URL of its MCP endpoint. It is asked for when needed, with the server's issuer for the request:
+    /// `APP_URL`, or a host the application [trusts](Self::trust_hosts), without a trailing slash, so the resource can
+    /// be under the same host.
     #[must_use]
-    pub fn new<U: HasApiTokens + Authenticatable>(resource: fn() -> String) -> Self {
+    pub fn new<U: HasApiTokens + Authenticatable>(resource: fn(&str) -> String) -> Self {
         Self {
             settings: Settings::new(resource),
             holders: Holders::of::<U>(),
@@ -104,6 +107,21 @@ impl OAuthServiceProvider {
     #[must_use]
     pub fn scopes(mut self, scopes: impl IntoIterator<Item = Ability>) -> Self {
         self.settings.scopes = scopes.into_iter().collect();
+        self
+    }
+
+    /// Is also an issuer of its own under each of `hosts`, written as for the framework's `trust_hosts`: a name such as
+    /// `shop.example.com`, `*.example.com` for every subdomain of `example.com`, or `*` for every host. A port is left
+    /// out; a name outside ASCII is written in Punycode, as clients send it.
+    ///
+    /// Unless set, the issuer is `APP_URL`, whatever host a request names. A request for a trusted host gets that host
+    /// as its issuer, with `APP_URL`'s scheme, in lower case and without a dot at its end, and the
+    /// [resource](Self::new) under it; for any other host, `APP_URL`'s. Name `*` only when something before the server
+    /// turns every other host away, as the identification of a tenant does with a host no tenant has: otherwise anyone
+    /// who sends another `Host` has the server describe itself as that host.
+    #[must_use]
+    pub fn trust_hosts(mut self, hosts: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.settings.trusted_hosts = host::TrustedHosts::new(hosts);
         self
     }
 

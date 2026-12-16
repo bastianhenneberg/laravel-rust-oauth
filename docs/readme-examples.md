@@ -1,8 +1,8 @@
 # The README's examples, compiled
 
-The README shows each example as you would write it. Here each one, under the README's section it stands in, has
-what it needs around it to compile, in lines starting with `#` that rustdoc hides: `cargo test --doc --all-features` compiles them,
-and `tests/readme.rs` checks that both READMEs show the same code as these, the German one with its comments
+The README shows each example as you would write it. Here each one, under the README's section it stands in, has what it
+needs around it to compile, in lines starting with `#` that rustdoc hides: `cargo test --doc --all-features` compiles
+them, and `tests/readme.rs` checks that both READMEs show the same code as these, the German one with its comments
 translated.
 
 ## Example 1 – the introduction

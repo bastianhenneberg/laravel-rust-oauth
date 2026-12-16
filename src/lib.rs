@@ -258,6 +258,7 @@ pub fn client_routes(route: &mut Router) {
     });
 }
 
+// The README's examples need an application, so they compile without running.
+#[doc = include_str!("../docs/readme-examples.md")]
 #[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-struct ReadmeDoctests;
+struct ReadmeExamples;

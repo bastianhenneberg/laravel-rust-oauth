@@ -8,7 +8,7 @@ Ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und empfiehlt 
 
 **Frühe Version.** Dieses Paket ist jung, seine API kann sich bis 1.0 noch ändern. Die Versionen folgen semver: Eine Änderung, die bestehenden Code bricht, kommt mit einer neuen Minor-Version (0.x) und einem Eintrag in CHANGELOG.md. Es ist bereits in einer echten Anwendung im Einsatz. Sicherheitslücken bitte vertraulich melden, wie in [SECURITY.md](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/SECURITY.md) beschrieben.
 
-```rust,ignore
+```rust
 providers.add(
     OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
         .scopes(laravel_rust_mcp_access::abilities::<Area>())
@@ -59,7 +59,7 @@ Ohne Inertia lässt du `ui` und `laravel oauth:ui` weg: `cargo add laravel-rust-
 
 Nach dem Provider der API-Tokens, mit der Ressource, für die die Tokens gelten, und den Scopes, die ein Agent erbitten darf. Mit [laravel-rust-mcp-access](https://github.com/bastianhenneberg/laravel-rust-mcp-access) ist die Ressource dessen Endpunkt, die Scopes sind dessen Bereiche und `mcp:write`:
 
-```rust,ignore
+```rust
 providers.add(
     OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
         .scopes(laravel_rust_mcp_access::abilities::<Area>())
@@ -82,7 +82,7 @@ Agenten, die auf den Servern eines Anbieters laufen, etwa die Connectors von Cha
 
 Eine Anwendung, die neben dem Host von `APP_URL` unter eigenen Hosts antwortet, etwa einem je Mandant, nennt sie wie beim `trust_hosts` des Frameworks: einen Namen, `*.` und einen Namen für dessen Subdomains, oder `*` für jeden Host. Ein Port entfällt, ein Name außerhalb von ASCII steht in Punycode (`xn--…`).
 
-```rust,ignore
+```rust
 OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
     .trust_hosts(["*.tenants.example.com", "shop.example.org"])
 ```
@@ -106,7 +106,7 @@ Vier Tabellen: `oauth_clients`, `oauth_grants`, `oauth_authorization_codes` und 
 
 Die Seiten brauchen eine angemeldete Person und bringen `Authenticate` mit: Wer nicht angemeldet ist, meldet sich erst an und kommt zurück; die Endpunkte für Agenten brauchen weder Session noch CSRF-Token und liegen an der Wurzel:
 
-```rust,ignore
+```rust
 routing.api(|route| route.group(laravel_rust_oauth::client_routes)).api_prefix("");
 routing.web(|route| route.group(laravel_rust_oauth::routes));
 ```
@@ -125,13 +125,13 @@ Der MCP-Endpunkt nennt diesen Server in seiner Beschreibung (RFC 9728) und in `W
 
 Wer welchen Scope geben darf, beantwortet `HasApiTokens::may_grant` deiner Inhaber, wie bei jedem API-Token. Welche Agenten sich verbinden dürfen, entscheidest du: Wer ein Beschreibungsdokument veröffentlicht, darf immer; andere trägst du ein:
 
-```rust,ignore
+```rust
 let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
-let service = Client::acting_for(&account, "Nächtlicher Import")?.await?; // service.secret, einmal gezeigt
-let seine = Client::acting_for_holder(&account).await?; // vor dem Ändern `client.is_acting_for(&account)` prüfen
+let service = Client::acting_for(&account, "Nightly import")?.await?; // service.secret, einmal gezeigt
+let theirs = Client::acting_for_holder(&account).await?; // vor dem Ändern `client.is_acting_for(&account)` prüfen
 ```
 
-oder mit `laravel oauth:client`, `oauth:client "Nächtlicher Import" --acting-for service_account:7`, `oauth:clients`, `oauth:rotate-secret` und `oauth:delete-client`.
+oder mit `laravel oauth:client`, `oauth:client "Nightly import" --acting-for service_account:7`, `oauth:clients`, `oauth:rotate-secret` und `oauth:delete-client`.
 
 Mit laravel-rust-mcp-access sorgen zwei Dinge dafür, dass die Zustimmungsseite anbietet, was das Token-Formular anbietet:
 
@@ -142,7 +142,7 @@ Mit laravel-rust-mcp-access sorgen zwei Dinge dafür, dass die Zustimmungsseite 
 
 Der Server antwortet, solange das Feature-Flag `oauth` an ist, und das ist es von Haus aus. Aus, ist er weg: Alle Routen für Agenten, die Zustimmungsseite und die Seite der verbundenen Agenten antworten mit 404, und `menu()` liefert nichts. Clients und Freigaben bleiben und sind wieder da, sobald er an ist. Schon ausgestellte Tokens sind API-Tokens und wirken bis zu ihrem Ablauf; widerrufe sie als API-Tokens, um sie früher zu beenden.
 
-```rust,ignore
+```rust
 laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
 ```
 
@@ -167,7 +167,7 @@ Das Token erreicht, was das Dienstkonto geben darf, oder die Scopes, die die Anf
 
 `laravel oauth:ui` schreibt sie nach `resources/js/pages/vendor/oauth` und `resources/js/vendor/oauth`. Zeige sie innerhalb von `<OAuthUi DataTable={…} Logo={…}>` und rahme `vendor/oauth/authorize/Show` und `vendor/oauth/authorize/Error` wie deine Anmeldeseiten, ohne die Navigation der App. Ein Test hält sie aktuell:
 
-```rust,ignore
+```rust
 #[test]
 fn the_pages_of_the_packages_are_current() {
     laravel_rust_oauth::assert_ui_current("resources/js");
@@ -197,10 +197,10 @@ entfernt (`ClientDeleted`), und seine noch nicht eingelösten Codes werden gelö
 
 Die Texte der Seiten stehen in `vendor/oauth/i18n.ts`, Englisch und Deutsch; überschreibe jeden unter demselben Schlüssel in deinen geteilten Übersetzungen. Die Fehler beim Eintragen und Zustimmen sind englische Sätze. `MESSAGES` listet jeden mit einem Namen mit dem Präfix `oauth_`, etwa `oauth_too_many_grants`: Gib sie deinen Übersetzungen und übersetze sie unter `validation.<name>`, nach diesen Namen, nicht nach ihrem Text, so behält eine umformulierte Meldung ihre Übersetzung:
 
-```rust,ignore
+```rust
 .with_localization_config(|localization| {
     for (name, english) in laravel_rust_oauth::MESSAGES {
-        localization.add_validation_template(name, english);
+        localization.add_validation_template(*name, *english);
     }
 })
 ```

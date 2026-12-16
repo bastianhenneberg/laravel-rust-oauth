@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Documentation
+
+- The README's examples compile as doctests instead of being `ignore`d: `docs/readme-examples.md` has each one with
+  what it needs around it, and `tests/readme.rs` keeps both READMEs showing the same code. The crate ships the file,
+  so its doctests compile from the published crate too.
+- The example that hands `MESSAGES` to the translations passes each name and text as `&str` (`*name, *english`): as it
+  was, with the `&&str` the loop gives, it didn't compile.
+
 ## 0.7.0 – 2026-12-15
 
 ### Upgrading

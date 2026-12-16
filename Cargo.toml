@@ -17,6 +17,8 @@ include = [
     "/build.rs",
     "/Cargo.toml",
     "/README.md",
+    "/docs/readme-examples.md",
+    "/docs/doctests/**",
     "/LICENSE",
     "/CHANGELOG.md",
 ]
@@ -29,7 +31,7 @@ features = ["laravel-rust/database-postgres"]
 
 # laravel::db::migrations! loads the migrations, no `mod` line does.
 [package.metadata.cargo-shear]
-ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs"]
+ignored-paths = ["database/migrations/*.rs", "tests/migrations/*.rs", "docs/doctests/*.rs"]
 
 [features]
 # The consent page and the page of one's connected agents, rendered with Inertia, and `laravel oauth:ui`. Without it

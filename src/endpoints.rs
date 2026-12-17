@@ -1,6 +1,7 @@
 //! The endpoints clients call without a browser.
 //!
-//! The server's metadata (RFC 8414), the token endpoint (RFC 6749 §3.2) and revocation (RFC 7009). They keep no session and check no CSRF token: mount them among the API routes.
+//! The server's metadata (RFC 8414), the token endpoint (RFC 6749 §3.2) and revocation (RFC 7009). They keep no
+//! session and check no CSRF token: mount them among the API routes.
 #![expect(
     clippy::missing_errors_doc,
     reason = "route handlers: their errors become HTTP responses, not something a caller handles"
@@ -175,7 +176,8 @@ async fn exchange(request: &Request) -> laravel::Result<Result<grant::Tokens, OA
 
 /// `POST /oauth/revoke`: the client ends a grant with its refresh token or its access token (RFC 7009).
 ///
-/// The answer is `200` whether there was anything to end or not, so it tells nothing about tokens that aren't the client's.
+/// The answer is `200` whether there was anything to end or not, so it tells nothing about tokens that aren't the
+/// client's.
 pub async fn revoke(request: Request) -> laravel::Result<Response> {
     count_attempt(&request).await?;
 

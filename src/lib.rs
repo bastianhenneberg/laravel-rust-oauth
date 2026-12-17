@@ -76,12 +76,19 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// Registers the package's tables, its commands, the holders it issues tokens for and the application's choices;
 /// add it in the app's `with_providers`, after the provider of the API tokens.
 ///
-/// ```ignore
+/// ```no_run
+/// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/holders.rs"));
+/// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/mcp_access.rs"));
+/// # use laravel_rust_oauth::OAuthServiceProvider;
+/// # fn main() {
+/// # laravel::Application::configure().with_providers(|providers| {
 /// providers.add(
 ///     OAuthServiceProvider::new::<User>(laravel_rust_mcp_access::resource)
 ///         .scopes(laravel_rust_mcp_access::abilities::<Area>())
 ///         .service_accounts::<ServiceAccount>(),
 /// );
+/// # });
+/// # }
 /// ```
 #[derive(Debug)]
 pub struct OAuthServiceProvider {
@@ -234,8 +241,9 @@ pub fn routes(route: &mut Router) {
 
 /// The routes clients call without a browser.
 ///
-/// The server's metadata at `/.well-known/oauth-authorization-server`, the token endpoint at `/oauth/token` and revocation at `/oauth/revoke`, answering while [`authorization_server`]
-/// is on. Mount them at the root, without a session or CSRF check, such as among the API routes without a prefix:
+/// The server's metadata at `/.well-known/oauth-authorization-server`, the token endpoint at `/oauth/token` and
+/// revocation at `/oauth/revoke`, answering while [`authorization_server`] is on. Mount them at the root, without a
+/// session or CSRF check, such as among the API routes without a prefix:
 ///
 /// ```no_run
 /// # fn api(route: &mut laravel::routing::Router) {

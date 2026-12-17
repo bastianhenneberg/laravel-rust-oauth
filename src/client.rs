@@ -130,9 +130,16 @@ impl Client {
     /// A confidential client acting for `holder`, such as a service account, which gets tokens with its secret and
     /// without a browser (`client_credentials`), as far as `holder` may give their scopes.
     ///
-    /// ```ignore
-    /// let new = Client::acting_for(&account, "Nightly import").await?;
+    /// ```no_run
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/holders.rs"));
+    /// # use laravel_rust_oauth::{Client, PlainSecret};
+    /// # fn show_once(_: Option<PlainSecret>) {}
+    /// # async fn register(account: ServiceAccount) -> laravel::Result<()> {
+    /// let new = Client::acting_for(&account, "Nightly import")?.await?;
     /// show_once(new.secret);
+    /// # Ok(())
+    /// # }
+    /// # fn main() {}
     /// ```
     ///
     /// # Errors

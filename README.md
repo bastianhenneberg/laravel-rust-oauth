@@ -34,10 +34,10 @@ routing.web(|route| route.group(laravel_rust_oauth::routes));
 ## Requirements
 
 - Rust 1.99 or newer
-- `laravel-rust` 0.3 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
-- `laravel-rust-api-tokens` 0.6, whose provider you register too: the package issues its tokens
+- `laravel-rust` 0.4 with a database driver and the `features` table (`laravel::feature::table!()`), PostgreSQL tested
+- `laravel-rust-api-tokens` 0.7, whose provider you register too: the package issues its tokens
 - `APP_URL` set to the address agents reach the application at, without a path: the issuer and the resource are under it, and the metadata are at `/.well-known/oauth-authorization-server` of its host, unless a request names a host you [trust](#several-hosts)
-- With `ui`: `laravel-rust-wayfinder` 0.3.2 in the application, its provider registered, for the pages' types
+- With `ui`: `laravel-rust-wayfinder` 0.4 in the application, its provider registered, for the pages' types
 
 | Feature | Default | What it does |
 | --- | --- | --- |

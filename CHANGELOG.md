@@ -4,10 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.8.0 – 2026-12-17
+
+### Upgrading
+
+- Requires laravel-rust 0.4, laravel-rust-api-tokens 0.7 and, with `ui`, laravel-rust-wayfinder 0.4. laravel-rust 0.4
+  closes several request and WebSocket memory amplification paths. Raise all four together; your code changes only
+  where laravel-rust's own upgrade guide says so.
 
 ### Documentation
 
+- The examples of `OAuthServiceProvider` and `Client::acting_for` compile as doctests instead of being `ignore`d. The
+  one of `acting_for` awaited the `Result` instead of the client (`?.await?`) and didn't compile as it was.
 - The README's examples compile as doctests instead of being `ignore`d: `docs/readme-examples.md` has each one with
   what it needs around it, and `tests/readme.rs` keeps both READMEs showing the same code. The crate ships the file,
   so its doctests compile from the published crate too.

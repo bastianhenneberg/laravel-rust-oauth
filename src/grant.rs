@@ -142,7 +142,6 @@ pub(crate) async fn issue_code(client: &Client, consent: Consent) -> laravel::Re
 }
 
 /// What a client sends to exchange a code (RFC 6749 §4.1.3, RFC 7636 §4.5, RFC 8707 §2.2).
-#[derive(Debug)]
 pub(crate) struct Exchange<'a> {
     pub(crate) code: &'a str,
     pub(crate) redirect_uri: Option<&'a str>,
@@ -311,7 +310,6 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
 }
 
 /// What a client sends to refresh its tokens (RFC 6749 §6).
-#[derive(Debug)]
 pub(crate) struct Refresh<'a> {
     pub(crate) token: &'a str,
     pub(crate) scopes: Option<Vec<Ability>>,

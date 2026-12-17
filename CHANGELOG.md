@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Security
+
+- The parameters of a token request, and the code, verifier and refresh token taken from them, no longer derive
+  `Debug`: a debug line or panic message can't print a client secret, a code or a token into a log.
+
 ## 0.8.1 – 2026-12-17
 
 ### Fixed

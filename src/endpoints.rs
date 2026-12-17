@@ -336,7 +336,6 @@ fn form_decoded(text: &str) -> Option<String> {
 }
 
 /// The parameters of a form request, each sent once (RFC 6749 §3.2).
-#[derive(Debug)]
 struct Form(HashMap<String, String>);
 
 impl Form {

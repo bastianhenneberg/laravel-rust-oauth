@@ -21,7 +21,8 @@ pub(crate) enum OAuthError {
     InvalidTarget,
     AccessDenied,
     UnsupportedResponseType,
-    /// The database ended the request's transaction again and again for a deadlock: sending it once more works.
+    /// The database ended the request's transaction again and again for a conflict with another at the same time, such
+    /// as a deadlock: sending it once more works.
     TemporarilyUnavailable,
 }
 

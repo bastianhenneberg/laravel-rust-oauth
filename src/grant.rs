@@ -228,24 +228,29 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     .await;
 
     match exchanged {
-        Err(error) if is_deadlock(&error) => Ok(Err(OAuthError::TemporarilyUnavailable)),
+        Err(error) if is_a_conflict(&error) => Ok(Err(OAuthError::TemporarilyUnavailable)),
         exchanged => exchanged,
     }
 }
 
-/// How often an exchange is tried when the database ends it for a deadlock.
+/// How often an exchange is tried when the database ends it for a conflict.
 const EXCHANGE_ATTEMPTS: u32 = 3;
 
-/// Whether the database ended the transaction for a deadlock or a serialization failure.
-fn is_deadlock(error: &laravel::Error) -> bool {
+/// Whether the database ended the transaction for a conflict with another at the same time: a deadlock, a
+/// serialization failure, a lock it waited for in vain, a row changed since it was read (MySQL and MariaDB) or a
+/// database busy or locked (SQLite). The same errors [`db::transaction_with_attempts`] runs again for.
+fn is_a_conflict(error: &laravel::Error) -> bool {
     error
         .downcast_ref::<db::DatabaseError>()
         .and_then(db::DatabaseError::as_server_error)
         .is_some_and(|server| {
             matches!(
                 server.kind,
-                db::ErrorKind::Deadlock | db::ErrorKind::SerializationFailure
-            )
+                db::ErrorKind::Deadlock
+                    | db::ErrorKind::SerializationFailure
+                    | db::ErrorKind::Busy
+                    | db::ErrorKind::Locked
+            ) || matches!(server.mysql_errno, Some(1020 | 1205 | 1213))
         })
 }
 

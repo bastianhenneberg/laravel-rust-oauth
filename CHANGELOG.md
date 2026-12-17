@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- An exchange the database ends for a lock waited for in vain or a row changed since it was read (MySQL and MariaDB),
+  or for a busy or locked SQLite database, answers `503` `temporarily_unavailable` with `Retry-After` once its three
+  attempts are spent, as a deadlock already did, instead of a `500`. The package now counts the same conflicts as
+  the framework's `transaction_with_attempts`, which retried them already.
+
 ### Security
 
 - The parameters of a token request, and the code, verifier and refresh token taken from them, no longer derive

@@ -232,39 +232,65 @@ async fn fetch(client_id: &str) -> Option<Described> {
         tracing::warn!(client_id, reason, "A client's metadata document is refused.");
         None
     };
-    let sent = client::get(client_id)
-        .accept_json()
-        .timeout(5.seconds())
-        .configure_transport(guarded)
-        .stream()
-        .await;
-    let response = match sent {
-        Ok(response) => response,
-        Err(error) => {
+    let body = match fetch_json(client_id, &["application/json"], LARGEST_DOCUMENT).await {
+        Ok(fetched) => fetched.body,
+        Err(NotFetched::Failed(error)) => {
             tracing::warn!(client_id, %error, "A client's metadata document can't be fetched.");
             return None;
         }
-    };
-    if !response.successful() {
-        return refused("it isn't there");
-    }
-    let json = response.header("content-type").is_some_and(|kind| {
-        kind.split(';')
-            .next()
-            .is_some_and(|kind| kind.trim() == "application/json")
-    });
-    if !json {
-        return refused("it isn't JSON");
-    }
-    let Some(body) = read_at_most(response.chunks(), LARGEST_DOCUMENT).await else {
-        return refused("it is larger than 5 KiB or can't be read");
+        Err(NotFetched::Refused(reason)) => return refused(reason),
+        Err(NotFetched::TooLarge) => return refused("it is larger than 5 KiB or can't be read"),
     };
 
     read(client_id, &body).map_or_else(refused, Some)
 }
 
+/// A JSON document fetched from a public address: its body and its `Cache-Control`.
+pub(crate) struct FetchedJson {
+    pub(crate) body: Vec<u8>,
+    pub(crate) cache_control: Option<String>,
+}
+
+/// Why no JSON document was fetched.
+pub(crate) enum NotFetched {
+    /// No answer came, such as when the host has no public address or doesn't answer within five seconds.
+    Failed(client::Error),
+    /// The answer isn't a document to read, for this reason.
+    Refused(&'static str),
+    /// The body is larger than the limit or can't be read.
+    TooLarge,
+}
+
+/// The JSON document at `url`, asked for from its public addresses alone, within five seconds: answered with success,
+/// as one of the content `types`, in no more than `limit` bytes.
+pub(crate) async fn fetch_json(url: &str, types: &[&str], limit: usize) -> Result<FetchedJson, NotFetched> {
+    let response = client::get(url)
+        .accept_json()
+        .timeout(5.seconds())
+        .configure_transport(guarded)
+        .stream()
+        .await
+        .map_err(NotFetched::Failed)?;
+    if !response.successful() {
+        return Err(NotFetched::Refused("it isn't there"));
+    }
+    let json = response
+        .header("content-type")
+        .and_then(|kind| kind.split(';').next())
+        .is_some_and(|kind| types.contains(&kind.trim()));
+    if !json {
+        return Err(NotFetched::Refused("it isn't JSON"));
+    }
+    let cache_control = response.header("cache-control").map(str::to_owned);
+    let body = read_at_most(response.chunks(), limit)
+        .await
+        .ok_or(NotFetched::TooLarge)?;
+
+    Ok(FetchedJson { body, cache_control })
+}
+
 /// The whole body, when it is no larger than `limit`.
-pub(crate) async fn read_at_most<S, B, E>(mut chunks: S, limit: usize) -> Option<Vec<u8>>
+async fn read_at_most<S, B, E>(mut chunks: S, limit: usize) -> Option<Vec<u8>>
 where
     S: Stream<Item = Result<B, E>> + Unpin,
     B: AsRef<[u8]>,
@@ -282,7 +308,7 @@ where
 
 /// The transport a document is fetched with: no redirect, no proxy, and only to public addresses, also when the
 /// name resolves to another one than it did a moment ago.
-pub(crate) fn guarded(transport: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+fn guarded(transport: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     transport
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()

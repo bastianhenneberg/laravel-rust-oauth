@@ -14,14 +14,12 @@ use aws_lc_rs::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::cache;
-use laravel::http::client;
-use laravel::prelude::*;
 use laravel::time::SignedDuration;
 use laravel_rust_support::sha256_hex;
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};
-use crate::document;
+use crate::document::{self, NotFetched};
 use crate::settings::Settings;
 
 /// The `client_assertion_type` of a signed JSON Web Token (RFC 7523 §2.2).
@@ -315,39 +313,21 @@ async fn fetch(jwks_uri: &str) -> Option<(Vec<Jwk>, SignedDuration)> {
         tracing::warn!(jwks_uri, reason, "A client's key set is refused.");
         None
     };
-    let sent = client::get(jwks_uri)
-        .accept_json()
-        .timeout(5.seconds())
-        .configure_transport(document::guarded)
-        .stream()
-        .await;
-    let response = match sent {
-        Ok(response) => response,
-        Err(error) => {
+    let types = ["application/json", "application/jwk-set+json"];
+    let fetched = match document::fetch_json(jwks_uri, &types, LARGEST_KEY_SET).await {
+        Ok(fetched) => fetched,
+        Err(NotFetched::Failed(error)) => {
             tracing::warn!(jwks_uri, %error, "A client's key set can't be fetched.");
             return None;
         }
+        Err(NotFetched::Refused(reason)) => return refused(reason),
+        Err(NotFetched::TooLarge) => return refused("it is larger than 64 KiB or can't be read"),
     };
-    if !response.successful() {
-        return refused("it isn't there");
-    }
-    let json = response.header("content-type").is_some_and(|kind| {
-        kind.split(';')
-            .next()
-            .is_some_and(|kind| matches!(kind.trim(), "application/json" | "application/jwk-set+json"))
-    });
-    if !json {
-        return refused("it isn't JSON");
-    }
-    let kept = kept_for(response.header("cache-control"));
-    let Some(body) = document::read_at_most(response.chunks(), LARGEST_KEY_SET).await else {
-        return refused("it is larger than 64 KiB or can't be read");
-    };
-    let Ok(published) = serde_json::from_slice::<JwkSet>(&body) else {
+    let Ok(published) = serde_json::from_slice::<JwkSet>(&fetched.body) else {
         return refused("it isn't a JSON Web Key Set");
     };
 
-    Some((published.keys, kept))
+    Some((published.keys, kept_for(fetched.cache_control.as_deref())))
 }
 
 /// How long to keep a key set by its `Cache-Control`: its `max-age`, between five minutes and a day, or an hour.

@@ -58,11 +58,11 @@ laravel-rust-support = "0.1.2"
 # RustCrypto's sha2 (MIT/Apache-2.0): PKCE's S256 is SHA-256 in BASE64URL (RFC 7636 §4.6), compared in constant time
 # with laravel-rust-support's `same_hash`.
 sha2 = "0.11"
-# ring (Apache-2.0 AND ISC), already in every application through the framework's HTTP client (reqwest, rustls), so no
-# crate comes along: it checks the signature of a client's assertion (`private_key_jwt`, RFC 7523) with RSA PKCS #1 and
-# PSS, ECDSA on P-256 and Ed25519. A JWT crate would bring a second crypto stack: jsonwebtoken needs aws-lc-rs or the
-# RustCrypto RSA crate.
-ring = "0.17"
+# aws-lc-rs (ISC AND (Apache-2.0 OR ISC)), the framework's TLS crypto provider and so already in every application,
+# with the features the framework builds it with: it checks the signature of a client's assertion (`private_key_jwt`,
+# RFC 7523) with RSA PKCS #1 and PSS, ECDSA on P-256 and Ed25519. A JWT crate would still leave the checks of RFC 8725
+# and rfc7523bis to the package.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys"] }
 # Come with the framework already, in the version it uses: base64 (MIT/Apache-2.0) writes the BASE64URL of PKCE's
 # challenge (RFC 7636 §4.2), servo's form_urlencoded (MIT/Apache-2.0) reads the token endpoint's form and writes the
 # query of a redirect back to the client.
@@ -81,9 +81,11 @@ ts-rs = { version = "12", optional = true }
 [dev-dependencies]
 # Already a dependency; the tests add its runtime to fetch through the guarded transport.
 tokio = { version = "1", features = ["macros", "rt"] }
-# Already in the graph through reqwest, which the framework builds without a crypto provider and installs ring's in
-# the running application only.
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Already in the graph through the framework, whose crypto provider, aws-lc-rs's, a test installs as the running
+# application does.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+# The tests sign assertions with aws-lc-rs and read an RSA key's modulus and exponent, which takes `ring-io`.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "ring-io"] }
 # tower (MIT), axum's own: the boot's test sends a request through the router, as a server that boots late would.
 tower = { version = "0.5", features = ["util"] }
 laravel-rust = { version = "0.4.0", default-features = false, features = [

@@ -2,21 +2,22 @@
 // `jwks_uri` of its document, each assertion holds for this server alone, for a short time and once.
 mod common;
 
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rsa::KeySize;
+use aws_lc_rs::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair, RsaKeyPair, RsaPublicKeyComponents};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{REDIRECT_URI, RESOURCE, User, VERIFIER, challenge, parameter, token};
 use laravel::http::client;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use ring::rand::SystemRandom;
-use ring::signature::{self, EcdsaKeyPair, Ed25519KeyPair, KeyPair, RsaKeyPair, RsaPublicKeyComponents};
 use serde_json::{Value, json};
 
 const CLIENT_ID: &str = "https://agent.example.com/oauth/client.json";
 const JWKS_URI: &str = "https://agent.example.com/oauth/jwks.json";
 const ISSUER: &str = "http://localhost";
 const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
-/// A 2048-bit RSA key made for these tests alone, as ring can't make one.
+/// A 2048-bit RSA key made for these tests alone, the same each time, so signers of either RSA algorithm share it.
 const RSA_KEY: &[u8] = include_bytes!("keys/rsa-2048-test-only.pk8");
 
 /// A key the client signs with, and its public half as a JSON Web Key.
@@ -28,20 +29,20 @@ enum Signer {
 
 impl Signer {
     fn ec() -> Self {
-        let random = SystemRandom::new();
-        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, &random).unwrap();
-        Self::Ec(
-            EcdsaKeyPair::from_pkcs8(&signature::ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &random).unwrap(),
-        )
+        Self::Ec(EcdsaKeyPair::generate(&signature::ECDSA_P256_SHA256_FIXED_SIGNING).unwrap())
     }
 
     fn rsa(alg: &'static str) -> Self {
         Self::Rsa(RsaKeyPair::from_pkcs8(RSA_KEY).unwrap(), alg)
     }
 
+    /// An RSA key of its own, not the one the other RSA signers share.
+    fn other_rsa(alg: &'static str) -> Self {
+        Self::Rsa(RsaKeyPair::generate(KeySize::Rsa2048).unwrap(), alg)
+    }
+
     fn ed() -> Self {
-        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
-        Self::Ed(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap())
+        Self::Ed(Ed25519KeyPair::generate().unwrap())
     }
 
     fn alg(&self) -> &'static str {
@@ -56,7 +57,7 @@ impl Signer {
         let encoded = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
         match self {
             Self::Rsa(key, _) => {
-                let public = RsaPublicKeyComponents::<Vec<u8>>::from(key.public());
+                let public = RsaPublicKeyComponents::<Vec<u8>>::from(key.public_key());
                 json!({ "kty": "RSA", "kid": kid, "use": "sig", "n": encoded(&public.n), "e": encoded(&public.e) })
             }
             Self::Ec(key) => {
@@ -84,7 +85,7 @@ impl Signer {
                 } else {
                     &signature::RSA_PKCS1_SHA256
                 };
-                let mut signature = vec![0; key.public().modulus_len()];
+                let mut signature = vec![0; key.public_modulus_len()];
                 key.sign(padding, &random, signed.as_bytes(), &mut signature).unwrap();
                 signature
             }
@@ -184,6 +185,22 @@ async fn revoke(app: &Application, credentials: &[(&str, &str)]) -> TestResponse
 fn refused(answer: &TestResponse) {
     answer.assert_status(401);
     assert_eq!(answer.json()["error"], "invalid_client");
+}
+
+/// `assertion` with one bit of its signature changed.
+fn with_changed_signature(assertion: &str) -> String {
+    let (signed, signature) = assertion.rsplit_once('.').unwrap();
+    let mut signature = URL_SAFE_NO_PAD.decode(signature).unwrap();
+    signature[0] ^= 1;
+    format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature))
+}
+
+/// `assertion` with claims that hold as well as its own, but aren't the ones it signed.
+fn with_other_claims(assertion: &str) -> String {
+    let other = URL_SAFE_NO_PAD.encode(claims().to_string());
+    let mut parts: Vec<&str> = assertion.split('.').collect();
+    parts[1] = &other;
+    parts.join(".")
 }
 
 #[laravel::test(app = common::create)]
@@ -324,6 +341,50 @@ async fn an_assertion_that_doesnt_hold_is_refused(app: Application) -> laravel::
     )
     .await
     .assert_ok();
+
+    Ok(())
+}
+
+// Each algorithm verifies the client's own signature over what it signed, and nothing else: not another key's under
+// the name of the client's, not a changed signature, not other claims, and not a header naming another algorithm.
+#[laravel::test(app = common::create)]
+async fn every_algorithm_verifies_only_the_clients_signature_over_what_it_signed(
+    app: Application,
+) -> laravel::Result<()> {
+    let ec = Signer::ec();
+    let ed = Signer::ed();
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with(
+            "agent.example.com/oauth/jwks.json",
+            key_set(&[Signer::rsa("RS256").jwk("rsa"), ec.jwk("ec"), ed.jwk("ed")]),
+        );
+    code(&app).await?;
+
+    for (key, kid, other, another_algorithm) in [
+        (Signer::rsa("RS256"), "rsa", Signer::other_rsa("RS256"), "PS256"),
+        (Signer::rsa("PS256"), "rsa", Signer::other_rsa("PS256"), "RS256"),
+        (ec, "ec", Signer::ec(), "EdDSA"),
+        (ed, "ed", Signer::ed(), "ES256"),
+    ] {
+        let alg = key.alg();
+        let mut claims = claims();
+        claims["jti"] = json!(format!("{alg} under another algorithm"));
+        for assertion in [
+            other.assertion(kid, |_| {}),
+            with_changed_signature(&key.assertion(kid, |_| {})),
+            with_other_claims(&key.assertion(kid, |_| {})),
+            key.sign(&json!({ "alg": another_algorithm, "kid": kid }), &claims),
+        ] {
+            let answer = revoke(&app, &signed(&assertion)).await;
+            assert_eq!(answer.status(), 401, "{alg}: {assertion}");
+            refused(&answer);
+        }
+        revoke(&app, &signed(&key.assertion(kid, |_| {}))).await.assert_ok();
+    }
 
     Ok(())
 }

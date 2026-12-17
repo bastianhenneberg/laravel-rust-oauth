@@ -365,11 +365,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port to listen on");
         listener.set_nonblocking(true).expect("a listener that doesn't wait");
         let port = listener.local_addr().expect("its address").port();
-        #[expect(
-            deprecated,
-            reason = "the framework installs the same provider in the running application; this request uses no TLS"
-        )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let transport = guarded(reqwest::Client::builder()).build().expect("the transport");
 
         let fetched = transport

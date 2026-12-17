@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows
   closes several request and WebSocket memory amplification paths. Raise all four together; your code changes only
   where laravel-rust's own upgrade guide says so.
 
+### Changed
+
+- The signature of a client's assertion (`private_key_jwt`) is checked with aws-lc-rs instead of ring. laravel-rust
+  0.4 installs aws-lc-rs as its TLS crypto provider, so ring would have come into your application through this
+  package alone; now there is one crypto stack. RS256, PS256, ES256 and EdDSA are accepted as before.
+
 ### Documentation
 
 - The examples of `OAuthServiceProvider` and `Client::acting_for` compile as doctests instead of being `ignore`d. The

@@ -10,6 +10,7 @@
 //! they are fetched again, as the client may have added a key since. Every fetch counts, the first and one that fails
 //! as well: the key set at one `jwks_uri` is fetched at most once a minute, whatever it answers.
 
+use aws_lc_rs::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::cache;
@@ -17,7 +18,6 @@ use laravel::http::client;
 use laravel::prelude::*;
 use laravel::time::SignedDuration;
 use laravel_rust_support::sha256_hex;
-use ring::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};

@@ -82,24 +82,29 @@ pub(crate) async fn client(client_id: &str) -> laravel::Result<Option<Client>> {
             .await?;
             client
         }
+        // Two first requests for the same client fetch its document at once: the one that stores it second gets the
+        // client the other stored.
         None => {
-            create!(Client {
-                client_id,
-                name: document.name,
-                kind: ClientKind::Document,
-                secret_hash: None,
-                redirect_uris: Json(document.redirect_uris),
-                holder_type: None,
-                holder_id: None,
-                fetched_at: Some(now),
-                jwks_uri: document.jwks_uri,
-                requires_assertion: document.requires_assertion,
-            })
+            Client::first_or_create(
+                Client::client_id.eq(client_id),
+                create!(Client {
+                    name: document.name,
+                    kind: ClientKind::Document,
+                    secret_hash: None,
+                    redirect_uris: Json(document.redirect_uris),
+                    holder_type: None,
+                    holder_id: None,
+                    fetched_at: Some(now),
+                    jwks_uri: document.jwks_uri,
+                    requires_assertion: document.requires_assertion,
+                    ..
+                }),
+            )
             .await?
         }
     };
 
-    Ok(Some(client))
+    Ok((client.kind == ClientKind::Document).then_some(client))
 }
 
 /// What the server keeps of a document.

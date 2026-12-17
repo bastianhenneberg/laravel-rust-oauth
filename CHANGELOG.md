@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Two first requests for the same agent that names itself by its metadata document, at the same moment, no longer
+  end one of them in a `500`: the request that stores the client second uses the one the other stored, through the
+  framework's `first_or_create`.
 - An exchange the database ends for a lock waited for in vain or a row changed since it was read (MySQL and MariaDB),
   or for a busy or locked SQLite database, answers `503` `temporarily_unavailable` with `Retry-After` once its three
   attempts are spent, as a deadlock already did, instead of a `500`. The package now counts the same conflicts as

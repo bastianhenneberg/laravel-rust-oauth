@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `trust_hosts` takes an IPv6 address with or without its brackets, as the mcp-access package does: `::1` was never
+  trusted, since a request names it as `[::1]`. The issuer of such a host keeps the brackets. The framework's own
+  `trust_hosts` compares a request's host with its brackets, so there only `[::1]` names that address.
 - Two first requests for the same agent that names itself by its metadata document, at the same moment, no longer
   end one of them in a `500`: the request that stores the client second uses the one the other stored, through the
   framework's `first_or_create`.

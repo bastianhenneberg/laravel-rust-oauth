@@ -37,8 +37,8 @@ impl TrustedHosts {
 
     /// The issuer for a request to `requested`, a URL of the server as the request named it: `app_url` without a
     /// trailing slash, unless the request names another host the application trusts. Then the same scheme and that
-    /// host, in lower case and without the dot that may end it, with the port the request named unless it is the
-    /// scheme's own, so that each host has exactly one issuer.
+    /// host, in lower case and without the dot that may end it, an IPv6 address in brackets, with the port the request
+    /// named unless it is the scheme's own, so that each host has exactly one issuer.
     pub(crate) fn issuer(&self, app_url: &str, requested: &str) -> String {
         let own = app_url.trim_end_matches('/').to_owned();
         let (Ok(app), Ok(requested)) = (Url::parse(app_url), Url::parse(requested)) else {
@@ -52,6 +52,7 @@ impl TrustedHosts {
         }
 
         let scheme = app.scheme();
+        let host = in_url(&host);
         match requested.port() {
             Some(port) if Some(port) != default_port(scheme) => format!("{scheme}://{host}:{port}"),
             _ => format!("{scheme}://{host}"),
@@ -74,9 +75,21 @@ fn default_port(scheme: &str) -> Option<u16> {
     }
 }
 
-/// `host` as it is compared: in lower case, a name without the one dot that may end it.
+/// `host` as it is compared: in lower case, an IPv6 address without its brackets, a name without the one dot that may
+/// end it.
 fn bare(host: &str) -> String {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+
     host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase()
+}
+
+/// `host` as a URL writes it: an IPv6 address in brackets.
+fn in_url(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    }
 }
 
 /// `host` without the port after it, as in `tenant.example.com:8443` or `[::1]:8443`.
@@ -150,6 +163,24 @@ mod tests {
             tenants.issuer(APP_URL, "http://a.tenants.example:443/"),
             "https://a.tenants.example",
             "the port of APP_URL's scheme, sent over another scheme, as behind a proxy that ends TLS"
+        );
+    }
+
+    #[test]
+    fn an_ipv6_address_is_trusted_with_or_without_brackets_and_its_issuer_has_them() {
+        for trusted in ["::1", "[::1]", "[::1]:8443"] {
+            let loopback = TrustedHosts::new([trusted]);
+
+            assert_eq!(loopback.issuer(APP_URL, "https://[::1]/"), "https://[::1]", "{trusted}");
+            assert_eq!(
+                loopback.issuer(APP_URL, "https://[::1]:8443/"),
+                "https://[::1]:8443",
+                "{trusted}"
+            );
+        }
+        assert_eq!(
+            TrustedHosts::new(["[::2]"]).issuer(APP_URL, "https://[::1]/"),
+            "https://app.example"
         );
     }
 

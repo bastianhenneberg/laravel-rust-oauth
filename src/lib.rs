@@ -119,7 +119,8 @@ impl OAuthServiceProvider {
 
     /// Is also an issuer of its own under each of `hosts`, written as for the framework's `trust_hosts`: a name such as
     /// `shop.example.com`, `*.example.com` for every subdomain of `example.com`, or `*` for every host. A port is left
-    /// out; a name outside ASCII is written in Punycode, as clients send it.
+    /// out; a name outside ASCII is written in Punycode, as clients send it; an IPv6 address counts with or without its
+    /// brackets, and the issuer writes it with them.
     ///
     /// Unless set, the issuer is `APP_URL`, whatever host a request names. A request for a trusted host gets that host
     /// as its issuer, with `APP_URL`'s scheme, in lower case and without a dot at its end, and the

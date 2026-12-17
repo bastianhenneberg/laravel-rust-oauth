@@ -126,3 +126,20 @@ async fn pruning_deletes_what_cant_be_used_any_more(app: Application) -> laravel
 
     Ok(())
 }
+
+// The scheduler runs a task deep in its own frames, which in a debug build take most of a test thread's 2 MiB: pruning
+// runs in a task of its own to get through.
+#[laravel::test(app = common::create)]
+async fn the_scheduler_prunes_at_its_time(app: Application) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    consent(&app, &ada, &client, "notes", &["notes"]).await;
+    let day = (laravel::now() + 91.days()).in_tz("UTC")?.start_of_day()?;
+    app.travel_to(day + 3.hours() + 29.minutes());
+
+    app.command("schedule:run").await.assert_successful();
+
+    assert_eq!(Grant::query().count().await?, 0);
+
+    Ok(())
+}

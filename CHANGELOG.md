@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.8.1 – 2026-12-17
+
+### Fixed
+
+- In a debug build, the scheduler no longer overflows its stack when it runs `oauth:prune`, which the provider schedules
+  every day: a test of the application that runs `schedule:run` at its time aborted. laravel-rust 0.4 runs a scheduled
+  command in frames that take most of the 2 MiB of a thread's stack there. The command now prunes in a task of its own,
+  which starts at the foot of the stack. A release build, with its smaller frames, wasn't affected.
+
 ## 0.8.0 – 2026-12-17
 
 ### Upgrading

@@ -11,7 +11,9 @@ use common::{REDIRECT_URI, RESOURCE, User, VERIFIER, challenge, parameter, token
 use laravel::http::client;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use num_bigint::BigUint;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const CLIENT_ID: &str = "https://agent.example.com/oauth/client.json";
 const JWKS_URI: &str = "https://agent.example.com/oauth/jwks.json";
@@ -20,9 +22,26 @@ const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-be
 /// A 2048-bit RSA key made for these tests alone, the same each time, so signers of either RSA algorithm share it.
 const RSA_KEY: &[u8] = include_bytes!("keys/rsa-2048-test-only.pk8");
 
+/// The two 512-bit primes of a 1024-bit RSA key made for these tests alone.
+const SMALL_RSA_PRIMES: [&str; 2] = [
+    "f9ebaea8c376a9b3241f94b02dd3ff2c67d9c144cba5c5eb06cefc31beb4c09e\
+     08b949fd991ba8d3b2f1c29b29d110c969871fdb93a8c7ac62375064ff64d227",
+    "de175e14a9cd27860b48aa3af3468856c4a49e01e74dee35eb4c4e65ffd1e9f6\
+     1a31c1437b951b843f697c2489edbe4835ab1ca0609e56f774f4d3aa541d96ed",
+];
+/// What PKCS #1 v1.5 puts before a SHA-256 digest it signs (RFC 8017 §9.2).
+const SHA256_DIGEST_INFO: [u8; 19] = [
+    0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20,
+];
+
 /// A key the client signs with, and its public half as a JSON Web Key.
 enum Signer {
     Rsa(RsaKeyPair, &'static str),
+    /// An RSA key below 2048 bits, signing RS256 by hand, as aws-lc-rs signs with 2048 bits or more.
+    SmallRsa {
+        n: BigUint,
+        d: BigUint,
+    },
     Ec(EcdsaKeyPair),
     Ed(Ed25519KeyPair),
 }
@@ -41,6 +60,14 @@ impl Signer {
         Self::Rsa(RsaKeyPair::generate(KeySize::Rsa2048).unwrap(), alg)
     }
 
+    /// The 1024-bit key, put together from its primes when a test asks for it.
+    fn small_rsa() -> Self {
+        let [p, q] = SMALL_RSA_PRIMES.map(|prime| BigUint::parse_bytes(prime.as_bytes(), 16).unwrap());
+        let one = BigUint::from(1_u32);
+        let d = BigUint::from(65_537_u32).modinv(&((&p - &one) * (&q - &one))).unwrap();
+        Self::SmallRsa { n: p * q, d }
+    }
+
     fn ed() -> Self {
         Self::Ed(Ed25519KeyPair::generate().unwrap())
     }
@@ -48,6 +75,7 @@ impl Signer {
     fn alg(&self) -> &'static str {
         match self {
             Self::Rsa(_, alg) => alg,
+            Self::SmallRsa { .. } => "RS256",
             Self::Ec(_) => "ES256",
             Self::Ed(_) => "EdDSA",
         }
@@ -59,6 +87,9 @@ impl Signer {
             Self::Rsa(key, _) => {
                 let public = RsaPublicKeyComponents::<Vec<u8>>::from(key.public_key());
                 json!({ "kty": "RSA", "kid": kid, "use": "sig", "n": encoded(&public.n), "e": encoded(&public.e) })
+            }
+            Self::SmallRsa { n, .. } => {
+                json!({ "kty": "RSA", "kid": kid, "use": "sig", "n": encoded(&n.to_bytes_be()), "e": encoded(&[1, 0, 1]) })
             }
             Self::Ec(key) => {
                 let point = key.public_key().as_ref();
@@ -88,6 +119,18 @@ impl Signer {
                 let mut signature = vec![0; key.public_modulus_len()];
                 key.sign(padding, &random, signed.as_bytes(), &mut signature).unwrap();
                 signature
+            }
+            Self::SmallRsa { n, d } => {
+                let length = n.to_bytes_be().len();
+                let digest = Sha256::digest(signed.as_bytes());
+                let mut encoded = vec![0xff; length];
+                encoded[..2].copy_from_slice(&[0x00, 0x01]);
+                let info = length - SHA256_DIGEST_INFO.len() - digest.len();
+                encoded[info - 1] = 0x00;
+                encoded[info..info + SHA256_DIGEST_INFO.len()].copy_from_slice(&SHA256_DIGEST_INFO);
+                encoded[length - digest.len()..].copy_from_slice(&digest);
+                let signature = BigUint::from_bytes_be(&encoded).modpow(d, n).to_bytes_be();
+                [vec![0; length - signature.len()], signature].concat()
             }
             Self::Ec(key) => key.sign(&random, signed.as_bytes()).unwrap().as_ref().to_vec(),
             Self::Ed(key) => key.sign(signed.as_bytes()).as_ref().to_vec(),
@@ -385,6 +428,23 @@ async fn every_algorithm_verifies_only_the_clients_signature_over_what_it_signed
         }
         revoke(&app, &signed(&key.assertion(kid, |_| {}))).await.assert_ok();
     }
+
+    Ok(())
+}
+
+// An RSA key below 2048 bits is too weak to prove a client (RFC 7518 §3.3), however good its signature.
+#[laravel::test(app = common::create)]
+async fn a_signature_by_an_rsa_key_under_2048_bits_is_refused(app: Application) -> laravel::Result<()> {
+    let small = Signer::small_rsa();
+    let _http = client::fake()
+        .with(
+            "agent.example.com/oauth/client.json",
+            document(&json!(["private_key_jwt"])),
+        )
+        .with("agent.example.com/oauth/jwks.json", key_set(&[small.jwk("small")]));
+    code(&app).await?;
+
+    refused(&revoke(&app, &signed(&small.assertion("small", |_| {}))).await);
 
     Ok(())
 }

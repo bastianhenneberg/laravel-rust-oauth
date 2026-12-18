@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.8.3 – 2026-12-18
+
+### Security
+
+- Requires `laravel-rust-api-tokens` 0.7.2 or newer, with its fix that keeps a presented token's secret out of debug
+  output. This package's own lock file doesn't change an application's: an application whose `Cargo.lock` holds an older
+  version runs `cargo update -p laravel-rust-api-tokens`.
+
 ## 0.8.2 – 2026-12-17
 
 ### Fixed

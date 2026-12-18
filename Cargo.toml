@@ -47,13 +47,13 @@ typescript = ["dep:ts-rs"]
 laravel-rust = { version = "0.4.0", default-features = false, features = ["database"] }
 # The tokens a client gets are API tokens of this package, bound to the resource it asked for: the MCP endpoint and
 # every other route that takes them check them as they check every token.
-laravel-rust-api-tokens = "0.7.0"
+laravel-rust-api-tokens = "0.7.2"
 # The framework logs through tracing (MIT) and brings it along: why a client's metadata document was refused.
 tracing = "0.1"
 # Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# What the Laravel for Rust packages share (MIT, laravel-rust-support, with no dependency the framework doesn't bring):
+# What this author's packages share (MIT, laravel-rust-support, with no dependency the framework doesn't bring):
 # codes, refresh tokens and client secrets stored as SHA-256 in hex and compared in constant time, as for the API
 # tokens; a guessing IPv6 client counted by its /64; and `laravel oauth:ui` with `assert_ui_current`.
 laravel-rust-support = "0.1.2"

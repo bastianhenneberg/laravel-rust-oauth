@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## 0.8.3 – 2026-12-18
 
+### Documentation
+
+- The README is short: what the package does, a quick start, what it leaves out and its status, with a note at the top
+  that this is a community package, not made by Laravel. The reference moved to the guide on docs.rs
+  (`docs/guide.md`, the crate documentation), whose examples compile as doctests; the German messages are listed there.
+- The crate metadata links the documentation and says it is a community package.
+- The quick start first names what the package needs, with Laravel for Rust 0.4 and Rust 1.99, and its steps run in
+  the order shown.
+
 ### Security
 
 - Requires `laravel-rust-api-tokens` 0.7.2 or newer, with its fix that keeps a presented token's secret out of debug
@@ -379,7 +388,7 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
   address: a provider hands each client a whole /64 (RFC 4291, RFC 6177), so a guesser could take a fresh address
   for every 30 attempts. IPv4 addresses count as before.
 - The stored SHA-256 of codes, refresh tokens and client secrets, its constant-time comparison, and `laravel oauth:ui`
-  with `assert_ui_current` come from `laravel-rust-support`, which all Laravel for Rust packages share; `hex` is no
+  with `assert_ui_current` come from `laravel-rust-support`, which all of this author's packages share; `hex` is no
   longer a direct dependency. Nothing changes in how secrets are stored: existing grants and clients keep working.
 - The page command keeps its messages. Where it differs: a file it can't write, read or remove is an error line and
   exit code 1, as a missing component is, instead of failing the command; a file where it needs a folder is named as

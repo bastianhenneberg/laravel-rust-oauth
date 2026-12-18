@@ -3,9 +3,10 @@ name = "laravel-rust-oauth"
 version = "0.8.2"
 edition = "2024"
 rust-version = "1.99"
-description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token."
+description = "An OAuth 2.1 authorization server for Laravel for Rust applications, so that agents sign in to MCP without copying a token. Community package, not by Laravel."
 license = "MIT"
 repository = "https://github.com/bastianhenneberg/laravel-rust-oauth"
+documentation = "https://docs.rs/laravel-rust-oauth"
 readme = "README.md"
 keywords = ["laravel", "oauth", "mcp", "authorization", "pkce"]
 categories = ["authentication", "web-programming"]
@@ -17,6 +18,7 @@ include = [
     "/build.rs",
     "/Cargo.toml",
     "/README.md",
+    "/docs/guide.md",
     "/docs/readme-examples.md",
     "/docs/doctests/**",
     "/LICENSE",

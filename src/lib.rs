@@ -1,11 +1,14 @@
 //! An OAuth 2.1 authorization server for Laravel for Rust applications, as the Model Context Protocol asks for: an
-//! agent such as Claude Code connects to the application's MCP server, the person signs in and agrees in the
-//! browser, and nobody copies a token.
+//! agent connects to the application's MCP server, the person signs in and agrees in the browser, and nobody copies
+//! a token.
 //!
-//! Early release: the API may still change before 1.0. Versions follow semver, so a change that breaks your code
-//! comes with a new minor version (0.x) and a note in CHANGELOG.md. It is already in use in a real application.
-//! Report vulnerabilities privately as described in [SECURITY.md].
+//! This is a community package. It is not made, maintained or endorsed by Laravel.
 //!
+//! Early and moving with Laravel for Rust (0.x). A minor version can break your code; every break is listed in the
+//! [CHANGELOG] with the steps to upgrade. Security fixes go to the latest minor version: report a vulnerability
+//! privately as described in [SECURITY.md].
+//!
+//! [CHANGELOG]: https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/CHANGELOG.md
 //! [SECURITY.md]: https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/SECURITY.md
 //!
 //! The tokens it issues are API tokens of `laravel-rust-api-tokens`, bound to one resource and working for an hour:
@@ -16,6 +19,10 @@
 //! Metadata Document, which MCP prefers), as public clients the application registers, or as confidential clients
 //! acting for a holder of their own, such as a service account, which get tokens with their secret and no browser.
 //! There is no open registration.
+//!
+//! The sections below set the package up step by step and then say what it does, in detail.
+//!
+#![doc = include_str!("../docs/guide.md")]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(
     missing_docs,

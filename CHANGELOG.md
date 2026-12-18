@@ -123,7 +123,7 @@ All notable changes to this project are documented here. The format follows
 4. `PlainSecret` is the one of laravel-rust-support, under the same path, with `expose()` as before; its debug output
    is `PlainSecret([removed])`.
 5. Translate the package's errors by their names under `validation.<name>`, such as `validation.oauth_too_many_grants`,
-   instead of by their English text (README, "Translations").
+   instead of by their English text (the guide on docs.rs, "Translations").
 6. Requests waiting for an answer on the consent page during the update are forgotten, as the session now keeps their
    holder in the form `user:7`: the person starts the sign-in again.
 7. Check `client_requests_per_minute`. Every request to the token and revocation endpoints counts now, answered or not,
@@ -341,7 +341,7 @@ The package runs on laravel-rust 0.3, whose own database drivers replace sqlx.
    to `0.3` in the same step: the earlier releases of this package need laravel-rust 0.2.
 2. Its migrations take the framework's renamed `Transaction` and run unchanged, under the names they had, so
    `laravel migrate` runs none of them again.
-3. `REDIRECT_URI_INVALID` (`oauth_redirect_uri_invalid`) has new English: translate it again, as the README's table
+3. `REDIRECT_URI_INVALID` (`oauth_redirect_uri_invalid`) has new English: translate it again, as the guide's table
    does in German.
 4. With `ui`, run `laravel oauth:ui` after raising the version: the consent page has new texts, and
    `assert_ui_current` fails until its pages carry the new version.

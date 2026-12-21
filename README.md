@@ -23,7 +23,8 @@ This is a community package. It is not made, maintained or endorsed by Laravel.
 - **Codes and refresh tokens work once.** One that comes back ends everything it gave (RFC 6749, RFC 9700).
 - **Never more than the person.** The consent page offers only what the person may give, and a refresh never widens
   the scopes.
-- **Service accounts without a browser**, through `client_credentials`.
+- **Service accounts without a browser**, through `client_credentials`; their clients go all at once, in the same few
+  queries for one as for many.
 - **The tokens are API tokens** of `laravel-rust-api-tokens`, bound to one resource and working for an hour.
 - **Guarded fetching**: documents and keys only over HTTPS and from public addresses.
 - **Pages** for consenting and for the connected agents, for Inertia and React with the `ui` feature; without it, the

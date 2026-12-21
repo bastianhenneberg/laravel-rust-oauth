@@ -2,9 +2,11 @@
 
 mod common;
 
-use common::{ServiceAccount, User, agent, consent, exchange, token};
+use common::{ServiceAccount, User, agent, consent, exchange, service_with_clients, token};
 use laravel::event::{self, EventFake};
 use laravel::testing::prelude::*;
+use laravel_rust_api_tokens::events::TokensRevoked;
+use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
 use laravel_rust_oauth::events::{
     AccessGranted, ClientDeleted, ClientRegistered, ClientSecretRotated, GrantRevoked, RevokedBecause,
 };
@@ -17,6 +19,44 @@ fn fake() -> EventFake {
         .only::<ClientDeleted>()
         .only::<AccessGranted>()
         .only::<GrantRevoked>()
+}
+
+/// What `holder` was told: the clients deleted by name, the grants ended by reason, and how many tokens were revoked.
+fn told(events: &EventFake, holder: &ServiceAccount) -> (Vec<String>, Vec<RevokedBecause>, usize) {
+    let id = Some(holder.id);
+    let deleted = events
+        .dispatched::<ClientDeleted>()
+        .iter()
+        .filter(|event| event.holder_id == id)
+        .map(|event| event.name.clone())
+        .collect();
+    let revoked = events
+        .dispatched::<GrantRevoked>()
+        .iter()
+        .filter(|event| event.holder_id == holder.id)
+        .map(|event| event.reason)
+        .collect();
+    let tokens = events
+        .dispatched::<TokensRevoked>()
+        .iter()
+        .filter(|event| event.holder_id == holder.id)
+        .map(|event| event.tokens.len())
+        .sum();
+
+    (deleted, revoked, tokens)
+}
+
+/// What is left of `holder`'s clients, grants and tokens.
+async fn left_of(holder: &ServiceAccount) -> laravel::Result<(usize, u64, usize)> {
+    Ok((
+        Client::acting_for_holder(holder).await?.len(),
+        Grant::query()
+            .filter(Grant::holder_type.eq(holder.holder_kind()))
+            .filter(Grant::holder_id.eq(holder.id))
+            .count()
+            .await?,
+        holder.tokens().await?.len(),
+    ))
 }
 
 fn reasons(events: &EventFake) -> Vec<RevokedBecause> {
@@ -49,6 +89,41 @@ async fn registering_rotating_and_removing_a_client_is_told(_app: Application) -
             && event.holder_type.as_deref() == Some("service_account")
             && event.holder_id == Some(account.id)
     });
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn removing_every_client_of_a_holder_at_once_does_what_removing_each_does(
+    app: Application,
+) -> laravel::Result<()> {
+    let one_by_one = service_with_clients(&app, "Import", 3, 2).await?;
+    let at_once = service_with_clients(&app, "Import", 3, 2).await?;
+    let other = service_with_clients(&app, "Backup", 2, 1).await?;
+    let kept = left_of(&other).await?;
+    assert_eq!(left_of(&at_once).await?, (3, 2, 2));
+    let events = fake().only::<TokensRevoked>();
+
+    for client in Client::acting_for_holder(&one_by_one).await? {
+        client.remove().await?;
+    }
+    assert_eq!(Client::remove_acting_for_holder(&at_once).await?, 3);
+
+    let removed = (
+        vec!["Import 0".to_owned(), "Import 1".to_owned(), "Import 2".to_owned()],
+        vec![RevokedBecause::ClientRemoved; 2],
+        2,
+    );
+    let mut each = told(&events, &one_by_one);
+    each.0.sort();
+    assert_eq!(each, removed);
+    assert_eq!(told(&events, &at_once), removed);
+    for holder in [&one_by_one, &at_once] {
+        assert_eq!(left_of(holder).await?, (0, 0, 0));
+    }
+    assert_eq!(left_of(&other).await?, kept, "another holder's clients stay");
+    assert_eq!(Client::remove_acting_for_holder(&at_once).await?, 0);
+    assert_eq!(ApiToken::query().count().await?, 1);
 
     Ok(())
 }

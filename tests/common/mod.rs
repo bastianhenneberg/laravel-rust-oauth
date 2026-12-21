@@ -244,6 +244,33 @@ pub async fn agent() -> laravel::Result<Client> {
     Ok(Client::public("Agent", ["http://localhost/callback"]).await?.client)
 }
 
+/// A service account named `name` with `clients` clients acting for it, of which the first `granted` hold a token.
+pub async fn service_with_clients(
+    app: &Application,
+    name: &str,
+    clients: usize,
+    granted: usize,
+) -> laravel::Result<ServiceAccount> {
+    let account = ServiceAccount::named(name).await?;
+    for n in 0..clients {
+        let new = Client::acting_for(&account, format!("{name} {n}"))?.await?;
+        if n < granted {
+            let secret = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
+            app.post("/oauth/token")
+                .form([
+                    ("grant_type", "client_credentials"),
+                    ("client_id", new.client.client_id.as_str()),
+                    ("client_secret", secret.as_str()),
+                    ("resource", RESOURCE),
+                ])
+                .await
+                .assert_ok();
+        }
+    }
+
+    Ok(account)
+}
+
 /// The query of an authorization request of `client` for `scope`.
 pub fn authorization(client: &Client, scope: &str) -> String {
     form_urlencoded::Serializer::new(String::new())

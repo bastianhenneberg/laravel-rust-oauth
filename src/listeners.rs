@@ -8,6 +8,7 @@ use laravel_rust_api_tokens::events::{TokenHolderDeleted, TokensRevoked};
 use crate::client::Client;
 use crate::events::RevokedBecause;
 use crate::grant::{AuthorizationCode, Grant};
+use crate::holders::Holder;
 
 #[listener(at_dispatch)]
 async fn end_grants_of_revoked_tokens(event: Event<TokensRevoked>) -> laravel::Result<()> {
@@ -31,14 +32,7 @@ async fn forget_a_deleted_holder(event: Event<TokenHolderDeleted>) -> laravel::R
     {
         grant.revoke(RevokedBecause::HolderDeleted).await?;
     }
-    for client in Client::query()
-        .filter(Client::holder_type.eq(kind))
-        .filter(Client::holder_id.eq(id))
-        .get()
-        .await?
-    {
-        client.remove().await?;
-    }
+    Client::remove_acting_for(&Holder::new(kind, id)).await?;
     AuthorizationCode::query()
         .filter(AuthorizationCode::holder_type.eq(kind))
         .filter(AuthorizationCode::holder_id.eq(id))

@@ -271,6 +271,72 @@ impl Client {
         }))
         .await
     }
+
+    /// Deletes every confidential client acting for `holder` at once, such as before the holder's account goes: the
+    /// grants people gave them end, with their tokens, and [`ClientDeleted`] is told for each client, as
+    /// [`remove`](Self::remove) does for one. Returns how many clients there were.
+    ///
+    /// One transaction, and the same queries for one client as for many. Each grant given to them still ends on its
+    /// own, as [`Grant::revoke`](crate::Grant::revoke) ends one, so every grant costs its queries as with `remove`.
+    /// The clients are deleted together by key, not one model at a time: listeners of the framework's
+    /// `Deleted<Client>` don't hear of them, those of [`ClientDeleted`] do.
+    ///
+    /// ```no_run
+    /// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/holders.rs"));
+    /// # use laravel_rust_oauth::Client;
+    /// # async fn example(account: ServiceAccount) -> laravel::Result<()> {
+    /// Client::remove_acting_for_holder(&account).await?;
+    /// # Ok(())
+    /// # }
+    /// # fn main() {}
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// When the clients can't be deleted, a listener of the events in the transaction fails, or the holder's key
+    /// doesn't fit a signed 64-bit integer.
+    pub async fn remove_acting_for_holder<H: HasApiTokens>(holder: &H) -> laravel::Result<u64> {
+        Self::remove_acting_for(&Holder::of(holder)?).await
+    }
+
+    /// Deletes every client acting for the holder stored as `holder`, as
+    /// [`remove_acting_for_holder`](Self::remove_acting_for_holder) does.
+    pub(crate) async fn remove_acting_for(holder: &Holder) -> laravel::Result<u64> {
+        Box::pin(laravel::db::transaction(async |_| {
+            let clients = Client::query()
+                .filter(Client::holder_type.eq(holder.kind.as_str()))
+                .filter(Client::holder_id.eq(holder.id))
+                .order_by(Client::id)
+                .get()
+                .await?;
+            if clients.is_empty() {
+                return Ok(0);
+            }
+            let ids: Vec<i64> = clients.iter().map(|client| client.id).collect();
+            for grant in crate::Grant::query()
+                .filter(crate::Grant::oauth_client_id.is_in(&ids))
+                .order_by(crate::Grant::id)
+                .get()
+                .await?
+            {
+                grant.revoke(crate::events::RevokedBecause::ClientRemoved).await?;
+            }
+            let removed = Client::query().filter(Client::id.is_in(&ids)).delete().await?;
+            for client in clients {
+                ClientDeleted {
+                    client_id: client.client_id,
+                    name: client.name,
+                    holder_type: client.holder_type,
+                    holder_id: client.holder_id,
+                }
+                .dispatch()
+                .await?;
+            }
+
+            Ok(removed)
+        }))
+        .await
+    }
 }
 
 impl PendingClient {

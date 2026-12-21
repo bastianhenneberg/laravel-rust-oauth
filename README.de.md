@@ -24,7 +24,8 @@ Das ist ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und be
 - **Codes und Refresh-Tokens gelten einmal.** Kommt einer zurück, endet alles, was er gegeben hat (RFC 6749, RFC 9700).
 - **Nie mehr als die Person.** Die Zustimmungsseite bietet nur an, was die Person geben darf, und ein Refresh erweitert
   die Rechte nie.
-- **Dienstkonten ohne Browser**, über `client_credentials`.
+- **Dienstkonten ohne Browser**, über `client_credentials`; ihre Clients gehen alle auf einmal, mit denselben wenigen
+  Abfragen für einen wie für viele.
 - **Die Tokens sind API-Tokens** von `laravel-rust-api-tokens`, an eine Ressource gebunden und eine Stunde gültig.
 - **Vorsichtiges Abrufen**: Dokumente und Schlüssel nur über HTTPS und von öffentlichen Adressen.
 - **Seiten** zum Zustimmen und für die verbundenen Agenten, für Inertia und React mit dem Feature `ui`; ohne das Feature

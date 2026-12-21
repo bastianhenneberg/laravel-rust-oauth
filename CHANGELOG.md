@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `Client::remove_acting_for_holder` removes every client acting for a holder at once, such as before a service account
+  goes: in one transaction, with the same queries for one client as for many, where `remove` on each client costs
+  four queries per client. The grants given to them end and `ClientDeleted` is told for each client, as with `remove`.
+  Each grant still ends on its own (`Grant::revoke`), so a grant costs its queries as before. The clients are deleted by
+  key, not one model at a time: listeners of the framework's `Deleted<Client>` don't hear of them.
+
+### Changed
+
+- Deleting a holder (`forget_token_holder()`) removes the clients acting for it this way, so deleting a holder with
+  many clients no longer costs queries per client. `ClientDeleted` is still told for each; an application that listened
+  to `Deleted<Client>` for it listens to `ClientDeleted` instead.
+
 ## 0.8.3 – 2026-12-18
 
 ### Documentation

@@ -160,6 +160,7 @@ may connect is up to you: those that publish a metadata document always may; oth
 let new = Client::public("Inspector", ["http://localhost/oauth/callback"]).await?;
 let service = Client::acting_for(&account, "Nightly import")?.await?; // service.secret, shown once
 let theirs = Client::acting_for_holder(&account).await?; // check `client.is_acting_for(&account)` before changing one
+Client::remove_acting_for_holder(&account).await?; // all of them at once, the same queries for one as for many
 # Ok(())
 # }
 # fn main() {}
@@ -256,6 +257,12 @@ Clients, grants and authorization codes keep their holder's kind and key, as tok
 call `forget_token_holder()` from `laravel-rust-api-tokens` in the same transaction: the grants the holder gave end
 (`GrantRevoked` with the reason `HolderDeleted`), the clients acting for it are removed (`ClientDeleted`), and its
 codes not yet exchanged are deleted.
+
+To remove a holder's clients without deleting the holder, call `Client::remove_acting_for_holder`: it removes them all
+in one transaction, as `forget_token_holder()` does, with the same queries for one client as for many, where `remove`
+on each costs queries per client. Each grant given to them still ends on its own, so a grant costs its queries either
+way. The clients go by key, not one model at a time: listen to `ClientDeleted`, not to the framework's
+`Deleted<Client>`.
 
 # Translations
 

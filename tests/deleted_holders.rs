@@ -5,6 +5,7 @@ mod common;
 use common::{ServiceAccount, User, agent, consent, exchange};
 use laravel::db;
 use laravel::event::{self, EventFake};
+use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel_rust_api_tokens::HasApiTokens;
 use laravel_rust_oauth::events::{ClientDeleted, GrantRevoked, RevokedBecause};
@@ -28,6 +29,7 @@ async fn grants_of(user: &User) -> laravel::Result<u64> {
 
 async fn codes_of(user: &User) -> laravel::Result<u64> {
     db::table("oauth_authorization_codes")
+        .filter(db::col("holder_type").eq(user.holder_kind()))
         .filter(db::col("holder_id").eq(user.id))
         .count()
         .await
@@ -89,6 +91,35 @@ async fn a_deleted_account_takes_the_clients_acting_for_it_along(_app: Applicati
     events.assert_dispatched_where::<ClientDeleted>(|event| {
         event.name == "Nightly" && event.holder_id == Some(import.id)
     });
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn deleting_another_kind_of_holder_with_the_same_key_leaves_a_persons_access_alone(
+    app: Application,
+) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let import = create!(ServiceAccount {
+        id: ada.id,
+        name: "Import",
+        is_active: true
+    })
+    .await?;
+    let client = agent().await?;
+    let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+    exchange(&app, &client, &code).await.assert_ok();
+    consent(&app, &ada, &client, "notes", &["notes"]).await;
+    let adas = Client::acting_for(&ada, "Laptop")?.await?.client;
+    let nightly = Client::acting_for(&import, "Nightly")?.await?.client;
+    let adas_access = (grants_of(&ada).await?, codes_of(&ada).await?);
+    assert!(adas_access.0 > 0 && adas_access.1 > 0);
+
+    import.forget_token_holder().await?;
+
+    assert!(Client::query().find(nightly.id).await?.is_none());
+    assert!(Client::query().find(adas.id).await?.is_some());
+    assert_eq!((grants_of(&ada).await?, codes_of(&ada).await?), adas_access);
 
     Ok(())
 }

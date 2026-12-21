@@ -1,6 +1,6 @@
 mod common;
 
-use common::{User, agent, consent, exchange};
+use common::{SERVICE, User, agent, consent, exchange};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel_rust_oauth::Grant;
@@ -100,6 +100,35 @@ async fn the_application_lists_and_ends_a_holders_connections(app: Application) 
     assert_eq!(Grant::query().count().await?, 1);
     assert!(laravel_rust_oauth::disconnect(&ada, connections[0].id).await?);
     assert_eq!(Grant::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = common::create)]
+async fn a_grant_of_another_kind_of_holder_with_the_same_key_is_neither_listed_nor_ended(
+    app: Application,
+) -> laravel::Result<()> {
+    let ada = User::named("Ada").await?;
+    let client = agent().await?;
+    for _ in 0..2 {
+        let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+        exchange(&app, &client, &code).await.assert_ok();
+    }
+    let mut services = Grant::query()
+        .order_by(Grant::id.desc())
+        .first()
+        .await?
+        .unwrap_or_else(|| unreachable!("Ada connected twice"));
+    update!(services {
+        holder_type: SERVICE.to_owned()
+    })
+    .await?;
+
+    let connections = laravel_rust_oauth::connections_of(&ada).await?;
+    assert_eq!(connections.len(), 1);
+    assert_ne!(connections[0].id, services.id);
+    assert!(!laravel_rust_oauth::disconnect(&ada, services.id).await?);
+    assert!(Grant::query().find(services.id).await?.is_some());
 
     Ok(())
 }

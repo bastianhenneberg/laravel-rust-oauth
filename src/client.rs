@@ -253,6 +253,9 @@ impl Client {
     /// When it can't be deleted.
     pub async fn remove(self) -> laravel::Result<()> {
         Box::pin(laravel::db::transaction(async |_| {
+            // The client's row first, as a token request and a new secret lock it: one that starts a grant meanwhile
+            // waits, and finds the client gone.
+            Client::query().lock_for_update().find(self.id).await?;
             for grant in crate::Grant::query()
                 .filter(crate::Grant::oauth_client_id.eq(self.id))
                 .get()
@@ -307,6 +310,7 @@ impl Client {
                 .filter(Client::holder_type.eq(holder.kind.as_str()))
                 .filter(Client::holder_id.eq(holder.id))
                 .order_by(Client::id)
+                .lock_for_update()
                 .get()
                 .await?;
             if clients.is_empty() {

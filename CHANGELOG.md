@@ -10,7 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - `Client::remove_acting_for_holder` removes every client acting for a holder at once, such as before a service account
   goes: in one transaction, with the same queries for one client as for many, where `remove` on each client costs
-  four queries per client. The grants given to them end and `ClientDeleted` is told for each client, as with `remove`.
+  five queries per client. The grants given to them end and `ClientDeleted` is told for each client, as with `remove`.
   Each grant still ends on its own (`Grant::revoke`), so a grant costs its queries as before. The clients are deleted by
   key, not one model at a time: listeners of the framework's `Deleted<Client>` don't hear of them.
 
@@ -19,6 +19,13 @@ All notable changes to this project are documented here. The format follows
 - Deleting a holder (`forget_token_holder()`) removes the clients acting for it this way, so deleting a holder with
   many clients no longer costs queries per client. `ClientDeleted` is still told for each; an application that listened
   to `Deleted<Client>` for it listens to `ClientDeleted` instead.
+
+### Fixed
+
+- `Client::remove` locked a client's grants before the client's own row, the other way round from a token request and
+  a new secret, which lock the client first. Removing a client at the same time as either could end in a deadlock that
+  undid one of them, or let an access token issued in between outlive its client until it expired. `remove` now locks
+  the client's row first, and `remove_acting_for_holder` locks the holder's clients before their grants.
 
 ## 0.8.3 – 2026-12-18
 

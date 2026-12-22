@@ -1,11 +1,11 @@
 //! Requests that meet others in the database, each on a connection of its own as the application runs them: two
 //! first requests for one agent that names itself by its metadata document, and an exchange, a script's token request
-//! and a refresh the database keeps ending for a conflict.
+//! and a refresh the database keeps ending for a conflict, ends for one twice, or refuses for something else.
 
 mod common;
 mod own_database;
 
-use common::{RESOURCE, ServiceAccount, User, VERIFIER, agent, challenge, consent, exchange, token};
+use common::{REDIRECT_URI, RESOURCE, ServiceAccount, User, VERIFIER, agent, challenge, consent, exchange, token};
 use laravel::db::{self, AssertSqlSafe, Driver};
 use laravel::http::client;
 use laravel::task;
@@ -211,6 +211,202 @@ async fn requests_against_each_conflict(
     }
 
     Ok(answered)
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn a_request_is_tried_three_times_when_the_database_ends_it_for_a_conflict(
+    _app: Application,
+) -> laravel::Result<()> {
+    let Some(database) = OwnDatabase::make("oauth_conflicts_attempts_").await? else {
+        return Ok(());
+    };
+
+    let app = database.application();
+    let answered = app
+        .scope(async || {
+            app.command("migrate --force").await.assert_successful();
+            let mut answered = Vec::new();
+            for (refusals, status) in [(2, 200), (3, 503)] {
+                for (request, answer, tried) in each_request_refused(&app, refusals, CONFLICT).await? {
+                    answered.push((request, refusals, answer, tried, status));
+                }
+            }
+            Ok::<_, laravel::Error>(answered)
+        })
+        .await;
+    drop(app);
+    database.drop().await?;
+
+    for (request, refusals, answer, tried, status) in answered? {
+        assert_eq!(
+            (answer.0, tried),
+            (status, 3),
+            "{request} refused {refusals} times: {}",
+            answer.1
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn a_request_the_database_refuses_for_anything_but_a_conflict_is_a_server_error(
+    _app: Application,
+) -> laravel::Result<()> {
+    let Some(database) = OwnDatabase::make("oauth_conflicts_other_").await? else {
+        return Ok(());
+    };
+
+    let app = database.application();
+    let answered = app
+        .scope(async || {
+            app.command("migrate --force").await.assert_successful();
+            each_request_refused(&app, 1, DUPLICATE).await
+        })
+        .await;
+    drop(app);
+    database.drop().await?;
+
+    for (request, answer, tried) in answered? {
+        assert_eq!((answer.0, tried), (500, 1), "{request}: {}", answer.1);
+    }
+
+    Ok(())
+}
+
+/// A deadlock, which a request is tried again for: the SQLSTATE on Postgres, and the SQLSTATE and error number on MySQL
+/// and MariaDB.
+const CONFLICT: (&str, &str, u16) = ("40P01", "40001", 1213);
+/// A duplicate key, which it isn't.
+const DUPLICATE: (&str, &str, u16) = ("23505", "23000", 1062);
+
+/// An exchange, a script's first token request and a refresh, each new, whose row the database refuses with `error` the
+/// first `refusals` times it is inserted: the request, the answer's status and body, and how often it was tried.
+async fn each_request_refused(
+    app: &Application,
+    refusals: i64,
+    error: (&str, &str, u16),
+) -> laravel::Result<Vec<(&'static str, (u16, String), i64)>> {
+    let mut answered = Vec::new();
+    for (request, refused, form) in fresh_requests(app).await? {
+        let form: Vec<(&str, &str)> = form.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        for statement in counted_refusals(refused, refusals, error)? {
+            run(&statement).await?;
+        }
+        let answer = token(app, &form).await;
+        answered.push((
+            request,
+            (answer.status().as_u16(), answer.text()),
+            tried_and_dropped(refused).await?,
+        ));
+    }
+
+    Ok(answered)
+}
+
+/// A request of each kind that inserts a row: what it is, the table it inserts into, and its form.
+async fn fresh_requests(
+    app: &Application,
+) -> laravel::Result<Vec<(&'static str, &'static str, Vec<(&'static str, String)>)>> {
+    let ada = User::named("Ada").await?;
+    let agent = agent().await?;
+    let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+    let refreshed = consent(app, &ada, &agent, "notes", &["notes"]).await;
+    let refresh_token = exchange(app, &agent, &refreshed).await.json()["refresh_token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let import = ServiceAccount::named("Import").await?;
+    let nightly = Client::acting_for(&import, "Nightly")?.await?;
+    let secret = nightly
+        .secret
+        .as_ref()
+        .map_or_default(|secret| secret.expose().to_owned());
+
+    Ok(vec![
+        (
+            "authorization_code",
+            "oauth_grants",
+            vec![
+                ("grant_type", "authorization_code".to_owned()),
+                ("code", code),
+                ("redirect_uri", REDIRECT_URI.to_owned()),
+                ("code_verifier", VERIFIER.to_owned()),
+                ("client_id", agent.client_id.clone()),
+                ("resource", RESOURCE.to_owned()),
+            ],
+        ),
+        (
+            "client_credentials",
+            "oauth_grants",
+            vec![
+                ("grant_type", "client_credentials".to_owned()),
+                ("client_id", nightly.client.client_id.clone()),
+                ("client_secret", secret),
+                ("resource", RESOURCE.to_owned()),
+            ],
+        ),
+        (
+            "refresh_token",
+            "oauth_refresh_tokens",
+            vec![
+                ("grant_type", "refresh_token".to_owned()),
+                ("refresh_token", refresh_token),
+                ("client_id", agent.client_id),
+            ],
+        ),
+    ])
+}
+
+/// The statements that make a trigger refuse the first `refusals` new rows of `table` with `error`, and count each try
+/// in `refusals` outside the transaction that rolls back: a sequence on Postgres, a `MyISAM` table on MySQL and MariaDB.
+fn counted_refusals(
+    table: &str,
+    refusals: i64,
+    (state, mysql_state, errno): (&str, &str, u16),
+) -> laravel::Result<Vec<String>> {
+    Ok(match db::default_connection()?.driver() {
+        Driver::Postgres => vec![
+            "CREATE SEQUENCE refusals".to_owned(),
+            format!(
+                "CREATE OR REPLACE FUNCTION refused() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN IF nextval('refusals') <= {refusals} THEN \
+                 RAISE EXCEPTION 'refused' USING ERRCODE = '{state}'; END IF; RETURN NEW; END $$"
+            ),
+            format!("CREATE TRIGGER refused BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION refused()"),
+        ],
+        _ => vec![
+            "CREATE TABLE refusals (tried bigint NOT NULL) ENGINE = MyISAM".to_owned(),
+            "INSERT INTO refusals (tried) VALUES (0)".to_owned(),
+            format!(
+                "CREATE TRIGGER refused BEFORE INSERT ON {table} FOR EACH ROW BEGIN \
+                 UPDATE refusals SET tried = tried + 1; \
+                 IF (SELECT tried FROM refusals) <= {refusals} THEN \
+                 SIGNAL SQLSTATE '{mysql_state}' SET MYSQL_ERRNO = {errno}; END IF; END"
+            ),
+        ],
+    })
+}
+
+/// How often a row was tried since [`counted_refusals`], which it drops with its trigger on `table`.
+async fn tried_and_dropped(table: &str) -> laravel::Result<i64> {
+    let postgres = db::default_connection()?.driver() == Driver::Postgres;
+    let tried = if postgres {
+        db::query!("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM refusals")
+            .scalar::<i64>()
+            .await?
+    } else {
+        db::query!("SELECT tried FROM refusals").scalar::<i64>().await?
+    };
+    run(&drop_trigger(table)?).await?;
+    run(if postgres {
+        "DROP SEQUENCE refusals"
+    } else {
+        "DROP TABLE refusals"
+    })
+    .await?;
+
+    Ok(tried.unwrap_or_default())
 }
 
 /// For each conflict, the statement that makes a trigger raise it on every new row of `table`.

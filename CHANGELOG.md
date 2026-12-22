@@ -19,10 +19,15 @@ All notable changes to this project are documented here. The format follows
   still each hold half of the same row. A token request or refresh the database ends for such a conflict starts again,
   as an exchange does, up to three times in all, and then answers `503` `temporarily_unavailable` with `Retry-After`
   instead of a `500`. The deletion may be the one the database ends; it can be tried again.
-- `Client::remove` and `remove_acting_for_holder` lock the clients' grants and their tokens before the clients' rows,
-  and read the grants again under them, so a grant started meanwhile ends too. Removing a client costs six queries
-  instead of five, with one or many grants three more, once; `remove_acting_for_holder` still costs the same queries for
-  one client as for many.
+- `Client::remove`, `remove_acting_for_holder` and `rotate_secret` lock the clients' grants and their tokens before the
+  clients' rows, and read the grants again under them, so a grant started meanwhile ends too. When a token request
+  replaced a grant's token or started a grant while they waited, they start again, up to three times in all: its new
+  token would be locked after the grant, and a second request holding that token and waiting for the grant would
+  deadlock with them. Removing a client costs six queries instead of five; `remove_acting_for_holder`, and so deleting a
+  holder, seven instead of five, still the same for one client as for many; a new secret six instead of four. With one
+  or many grants each costs three more, once, and ending a grant that holds an access token, in every way one ends, one
+  more for locking that token. An application that counts its queries in a test, as around deleting an account, raises
+  its numbers by as much.
 
 ## 0.9.0 – 2026-12-21
 

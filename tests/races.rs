@@ -1,6 +1,8 @@
 //! A token asked for while the token before it is revoked, its holder deleted or its client removed, each request on a
 //! connection of its own, as the application runs them. A gate holds whoever deletes an access token first until the
 //! other side has come as far as it can: nothing answers a server error, and nothing outlives what it belonged to.
+//! Removing a client, its new secret and its holder's deletion meet two token requests as well, the second of which
+//! holds the token the first one replaced.
 
 mod common;
 mod own_database;
@@ -132,6 +134,66 @@ async fn a_secret_made_anew_while_the_token_is_revoked_ends_the_grant(_app: Appl
         assert_eq!(tokens_of(import.holder_kind(), import.id).await?, 0);
         assert_eq!(grants_of(&nightly).await?, 0);
         Ok(())
+    })
+    .await
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn a_client_removed_while_one_request_replaces_its_token_and_another_holds_the_new_one_goes(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_remove_three_", async |app| {
+        let (import, nightly, secret) = a_script_with_a_token(app).await?;
+
+        let (fetched, removed, second) = Box::pin(race_three(app, &nightly, &secret, nightly.clone().remove())).await?;
+
+        fetched.assert_ok();
+        removed?;
+        second?;
+        assert_nothing_left_of_the_client(&import, &nightly).await
+    })
+    .await
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn a_secret_made_anew_while_one_request_replaces_the_token_and_another_holds_the_new_one_ends_the_grant(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_secret_three_", async |app| {
+        let (import, nightly, secret) = a_script_with_a_token(app).await?;
+        let mut rotating = nightly.clone();
+
+        let (fetched, rotated, second) = Box::pin(race_three(app, &nightly, &secret, rotating.rotate_secret())).await?;
+
+        fetched.assert_ok();
+        rotated?;
+        second?;
+        assert_eq!(tokens_of(import.holder_kind(), import.id).await?, 0);
+        assert_eq!(grants_of(&nightly).await?, 0);
+        Ok(())
+    })
+    .await
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn the_clients_of_a_holder_removed_while_one_request_replaces_a_token_and_another_holds_the_new_one_go(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_holder_three_", async |app| {
+        let (import, nightly, secret) = a_script_with_a_token(app).await?;
+
+        let (fetched, removed, second) = Box::pin(race_three(
+            app,
+            &nightly,
+            &secret,
+            Client::remove_acting_for_holder(&import),
+        ))
+        .await?;
+
+        fetched.assert_ok();
+        assert_eq!(removed?, 1);
+        second?;
+        assert_nothing_left_of_the_client(&import, &nightly).await
     })
     .await
 }
@@ -289,11 +351,87 @@ async fn race<A, B>(first: impl Future<Output = A>, second: impl Future<Output =
     Ok((first?, second?))
 }
 
+/// Three sides of a change of `client`'s grants: a token request stops at the gate while it replaces the client's
+/// token, and `change`, which read the grant with the token before, waits for that token. Once the request answered,
+/// `change` takes the grant and waits for the client's row, which is held until a second side has taken the new token,
+/// as a token request or a revocation locks it first, and waits for the grant. The first request's answer, `change`'s,
+/// and whether the second side came through.
+async fn race_three<C>(
+    app: &Application,
+    client: &Client,
+    secret: &str,
+    change: impl Future<Output = C>,
+) -> laravel::Result<(TestResponse, C, laravel::Result<()>)> {
+    close_the_gate().await?;
+    let steps = Steps::default();
+    let change = Box::pin(change);
+
+    let client_row = db::transaction(async |_| {
+        Client::query().lock_for_update().find(client.id).await?;
+        steps.client_held.set();
+        steps.grant_asked.wait().await?;
+        // The second side waits for the grant and `change` for this row.
+        until_waiting(2).await
+    });
+    let gate = async {
+        steps.client_held.wait().await?;
+        db::transaction(async |_| {
+            run("SELECT * FROM race_gate FOR UPDATE").await?;
+            steps.holding.set();
+            until_waiting(1).await?;
+            steps.first_waits.set();
+            // The first request at the gate, and `change` for the token it is deleting.
+            until_waiting(2).await
+        })
+        .await
+    };
+    let first = async {
+        steps.holding.wait().await?;
+        let answered = fetch(app, client, secret).await;
+        steps.first_answered.set();
+        Ok::<_, laravel::Error>(answered)
+    };
+    let change = async {
+        steps.first_waits.wait().await?;
+        Ok::<_, laravel::Error>(change.await)
+    };
+    let second = async {
+        steps.first_answered.wait().await?;
+        // `change` waits for the client's row by now.
+        until_waiting(1).await?;
+        let grant = Grant::query()
+            .filter(Grant::oauth_client_id.eq(client.id))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::Error::msg("the client holds no grant"))?;
+        Ok::<_, laravel::Error>(
+            db::transaction(async |_| {
+                ApiToken::query()
+                    .lock_for_update()
+                    .find(grant.api_token_id.unwrap_or_default())
+                    .await?;
+                steps.grant_asked.set();
+                Grant::query().lock_for_update().find(grant.id).await?;
+                Ok(())
+            })
+            .await,
+        )
+    };
+    let (client_row, gate, first, change, second) = laravel::task::join!(client_row, gate, first, change, second);
+    client_row?;
+    gate?;
+
+    Ok((first?, change?, second?))
+}
+
 #[derive(Default)]
 struct Steps {
     holding: Step,
     first_waits: Step,
     second_answered: Step,
+    client_held: Step,
+    first_answered: Step,
+    grant_asked: Step,
 }
 
 #[derive(Default)]
@@ -363,6 +501,21 @@ async fn hold_the_gate(steps: &Steps) -> laravel::Result<()> {
         Err(laravel::Error::msg("the race didn't come that far within ten seconds"))
     })
     .await
+}
+
+/// Returns once at least `statements` statements on this database wait for a lock; checks every 20 milliseconds and
+/// fails when they don't within ten seconds.
+async fn until_waiting(statements: i64) -> laravel::Result<()> {
+    for _ in 0..500 {
+        if statements_waiting_for_a_lock().await? >= statements {
+            return Ok(());
+        }
+        laravel::task::sleep(20.milliseconds()).await;
+    }
+
+    Err(laravel::Error::msg(format!(
+        "{statements} statements didn't wait for a lock within ten seconds"
+    )))
 }
 
 /// How many statements on this database wait for a lock now.

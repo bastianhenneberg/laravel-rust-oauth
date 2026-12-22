@@ -747,6 +747,16 @@ impl Grant {
         Ok(())
     }
 
+    /// Whether `current`, the grants read again under their clients' rows, are among `seen`, the ones
+    /// [`hold_all`](Self::hold_all) locked, each with the access token it had then. A grant ended meanwhile is no
+    /// matter; one started meanwhile or holding a token replaced meanwhile is, as its token isn't locked yet.
+    pub(crate) fn are_held(seen: &[Self], current: &[Self]) -> bool {
+        current.iter().all(|grant| {
+            seen.iter()
+                .any(|held| held.id == grant.id && held.api_token_id == grant.api_token_id)
+        })
+    }
+
     /// Deletes the grant and revokes its access token, without telling anyone: for a grant that is replaced.
     async fn end_quietly(self) -> laravel::Result<()> {
         let token = self.api_token_id;

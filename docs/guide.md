@@ -233,8 +233,9 @@ types; their names begin with `Oauth`.
 `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason,
 dispatched inside the transaction that makes the change. None carries a secret, a code or a token. An exchange, a
 token request or a refresh the database ends for a deadlock starts again: a listener that acts in the transaction then
-runs once more, and what it wrote there is undone with the attempt before. What it did outside the database, such as a mail sent or a request to
-another service, isn't undone: do such things in a listener without `at_dispatch`, which runs after the commit.
+runs once more, and what it wrote there is undone with the attempt before. What it did outside the database, such as
+a mail sent or a request to another service, isn't undone: do such things in a listener without `at_dispatch`, which
+runs after the commit.
 
 # A new password
 
@@ -328,8 +329,10 @@ to do.
   are a token request and a refresh.
 - **One lock order.** Every change of a grant locks its access token first, then its refresh tokens, the grant and its
   client, as revoking a token and deleting its holder do: a token request at the same moment as either waits instead of
-  deadlocking. On MySQL and MariaDB a deletion that locks a token through its holder can still meet a request that
-  locked it by its key; the database ends one of them, and either can be tried again.
+  deadlocking. Removing clients or giving one a new secret starts again when a token request replaced a grant's token
+  while it waited, as that token would be locked after the grant. On MySQL and MariaDB a deletion that locks a token
+  through its holder can still meet a request that locked it by its key; the database ends one of them, and either can
+  be tried again.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole
   after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person
   starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several

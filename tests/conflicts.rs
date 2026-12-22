@@ -1,11 +1,11 @@
 //! Requests that meet others in the database, each on a connection of its own as the application runs them: two
-//! first requests for one agent that names itself by its metadata document, and an exchange the database keeps
-//! ending for a conflict.
+//! first requests for one agent that names itself by its metadata document, and an exchange, a script's token request
+//! and a refresh the database keeps ending for a conflict.
 
 mod common;
 mod own_database;
 
-use common::{User, VERIFIER, agent, challenge, consent, exchange};
+use common::{RESOURCE, ServiceAccount, User, VERIFIER, agent, challenge, consent, exchange, token};
 use laravel::db::{self, AssertSqlSafe, Driver};
 use laravel::http::client;
 use laravel::task;
@@ -113,11 +113,11 @@ async fn exchange_against_each_conflict(
     let client = agent().await?;
 
     let mut answered = Vec::new();
-    for (conflict, raised) in conflicts()? {
+    for (conflict, raised) in conflicts("oauth_grants")? {
         run(&raised).await?;
         let code = consent(app, &ada, &client, "notes", &["notes"]).await;
         let answer = exchange(app, &client, &code).await;
-        run(&format!("DROP TRIGGER refused{}", on_grants()?)).await?;
+        run(&drop_trigger("oauth_grants")?).await?;
         answered.push((
             conflict,
             answer.status().as_u16(),
@@ -129,11 +129,95 @@ async fn exchange_against_each_conflict(
     Ok(answered)
 }
 
-/// For each conflict, the statement that makes a trigger raise it on every new grant.
-fn conflicts() -> laravel::Result<Vec<(&'static str, String)>> {
+#[laravel::test(app = beside_the_test_database)]
+async fn a_token_request_or_refresh_that_keeps_meeting_a_conflict_is_temporarily_unavailable(
+    _app: Application,
+) -> laravel::Result<()> {
+    let Some(database) = OwnDatabase::make("oauth_conflicts_requests_").await? else {
+        return Ok(());
+    };
+
+    let app = database.application();
+    let answered = app.scope(async || requests_against_each_conflict(&app).await).await;
+    drop(app);
+    database.drop().await?;
+
+    for (request, conflict, status, retry_after, error) in answered? {
+        assert_eq!(
+            (status, retry_after.as_deref(), error.as_str()),
+            (503, Some("1"), "temporarily_unavailable"),
+            "{request}, {conflict}"
+        );
+    }
+
+    Ok(())
+}
+
+/// A script's first token request, whose grant the database refuses, and a refresh, whose new refresh token it
+/// refuses, for each conflict: the request, the conflict, the answer's status, its `Retry-After` and its error.
+async fn requests_against_each_conflict(
+    app: &Application,
+) -> laravel::Result<Vec<(&'static str, &'static str, u16, Option<String>, String)>> {
+    app.command("migrate --force").await.assert_successful();
+    let ada = User::named("Ada").await?;
+    let agent = agent().await?;
+    let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+    let refresh_token = exchange(app, &agent, &code).await.json()["refresh_token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let import = ServiceAccount::named("Import").await?;
+    let nightly = Client::acting_for(&import, "Nightly")?.await?;
+    let secret = nightly
+        .secret
+        .as_ref()
+        .map_or_default(|secret| secret.expose().to_owned());
+
+    let requests = [
+        (
+            "client_credentials",
+            "oauth_grants",
+            vec![
+                ("grant_type", "client_credentials"),
+                ("client_id", nightly.client.client_id.as_str()),
+                ("client_secret", secret.as_str()),
+                ("resource", RESOURCE),
+            ],
+        ),
+        (
+            "refresh_token",
+            "oauth_refresh_tokens",
+            vec![
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token.as_str()),
+                ("client_id", agent.client_id.as_str()),
+            ],
+        ),
+    ];
+    let mut answered = Vec::new();
+    for (request, refused, form) in &requests {
+        for (conflict, raised) in conflicts(refused)? {
+            run(&raised).await?;
+            let answer = token(app, form).await;
+            run(&drop_trigger(refused)?).await?;
+            answered.push((
+                *request,
+                conflict,
+                answer.status().as_u16(),
+                answer.header("retry-after").map(ToString::to_string),
+                answer.json()["error"].as_str().unwrap_or_default().to_owned(),
+            ));
+        }
+    }
+
+    Ok(answered)
+}
+
+/// For each conflict, the statement that makes a trigger raise it on every new row of `table`.
+fn conflicts(table: &str) -> laravel::Result<Vec<(&'static str, String)>> {
     let signal = |state: &str, errno: u16| {
         format!(
-            "CREATE TRIGGER refused BEFORE INSERT ON oauth_grants FOR EACH ROW \
+            "CREATE TRIGGER refused BEFORE INSERT ON {table} FOR EACH ROW \
              SIGNAL SQLSTATE '{state}' SET MYSQL_ERRNO = {errno}"
         )
     };
@@ -141,7 +225,7 @@ fn conflicts() -> laravel::Result<Vec<(&'static str, String)>> {
         format!(
             "CREATE OR REPLACE FUNCTION refused() RETURNS trigger LANGUAGE plpgsql AS \
              $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = '{state}'; END $$; \
-             CREATE TRIGGER refused BEFORE INSERT ON oauth_grants FOR EACH ROW EXECUTE FUNCTION refused()"
+             CREATE TRIGGER refused BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION refused()"
         )
     };
 
@@ -155,12 +239,12 @@ fn conflicts() -> laravel::Result<Vec<(&'static str, String)>> {
     })
 }
 
-/// What follows `DROP TRIGGER refused`: Postgres names the table, MySQL and MariaDB don't.
-fn on_grants() -> laravel::Result<&'static str> {
+/// The statement that drops the trigger on `table`: Postgres names the table, MySQL and MariaDB don't.
+fn drop_trigger(table: &str) -> laravel::Result<String> {
     Ok(if db::default_connection()?.driver() == Driver::Postgres {
-        " ON oauth_grants"
+        format!("DROP TRIGGER refused ON {table}")
     } else {
-        ""
+        "DROP TRIGGER refused".to_owned()
     })
 }
 

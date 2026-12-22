@@ -220,16 +220,16 @@ impl Client {
     pub async fn rotate_secret(&mut self) -> laravel::Result<PlainSecret> {
         laravel::abort_unless(self.kind == ClientKind::Confidential, 404)?;
         let (plain, hash) = secret::generate(SECRET_PREFIX)?;
+        let grants = self.grants().get().await?;
         Box::pin(laravel::db::transaction(async |_| {
+            // The client's grants and their tokens first, as revoking a token locks them, and the client's row after:
+            // a token request that holds the grant meanwhile is waited for, and its token ends with the grant.
+            crate::Grant::hold_all(&grants).await?;
             update!(self {
                 secret_hash: Some(hash.clone())
             })
             .await?;
-            for grant in crate::Grant::query()
-                .filter(crate::Grant::oauth_client_id.eq(self.id))
-                .get()
-                .await?
-            {
+            for grant in self.grants().lock_for_update().get().await? {
                 grant.revoke(crate::events::RevokedBecause::SecretRotated).await?;
             }
             ClientSecretRotated {
@@ -246,21 +246,24 @@ impl Client {
         Ok(plain)
     }
 
+    /// The grants given to the client.
+    fn grants(&self) -> laravel::db::Builder<crate::Grant> {
+        crate::Grant::query().filter(crate::Grant::oauth_client_id.eq(self.id))
+    }
+
     /// Deletes the client: the grants people gave it end, with their tokens.
     ///
     /// # Errors
     ///
     /// When it can't be deleted.
     pub async fn remove(self) -> laravel::Result<()> {
+        let grants = self.grants().get().await?;
         Box::pin(laravel::db::transaction(async |_| {
-            // The client's row first, as a token request and a new secret lock it: one that starts a grant meanwhile
-            // waits, and finds the client gone.
+            // The client's grants and their tokens first, as revoking a token locks them, then the client's row. Its
+            // grants are read again under it, as a first token request may have started one meanwhile.
+            crate::Grant::hold_all(&grants).await?;
             Client::query().lock_for_update().find(self.id).await?;
-            for grant in crate::Grant::query()
-                .filter(crate::Grant::oauth_client_id.eq(self.id))
-                .get()
-                .await?
-            {
+            for grant in self.grants().lock_for_update().get().await? {
                 grant.revoke(crate::events::RevokedBecause::ClientRemoved).await?;
             }
             let deleted = ClientDeleted {
@@ -305,21 +308,26 @@ impl Client {
     /// Deletes every client acting for the holder stored as `holder`, as
     /// [`remove_acting_for_holder`](Self::remove_acting_for_holder) does.
     pub(crate) async fn remove_acting_for(holder: &Holder) -> laravel::Result<u64> {
+        let acting = Client::query()
+            .filter(Client::holder_type.eq(holder.kind.as_str()))
+            .filter(Client::holder_id.eq(holder.id));
+        let ids: Vec<i64> = acting.clone().get().await?.iter().map(|client| client.id).collect();
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let grants = grants_of(&ids).get().await?;
         Box::pin(laravel::db::transaction(async |_| {
-            let clients = Client::query()
-                .filter(Client::holder_type.eq(holder.kind.as_str()))
-                .filter(Client::holder_id.eq(holder.id))
-                .order_by(Client::id)
-                .lock_for_update()
-                .get()
-                .await?;
+            // Their grants and the grants' tokens first, as revoking a token locks them, then the clients' rows; the
+            // grants are read again under them, as a first token request may have started one meanwhile.
+            crate::Grant::hold_all(&grants).await?;
+            let clients = acting.order_by(Client::id).lock_for_update().get().await?;
             if clients.is_empty() {
                 return Ok(0);
             }
             let ids: Vec<i64> = clients.iter().map(|client| client.id).collect();
-            for grant in crate::Grant::query()
-                .filter(crate::Grant::oauth_client_id.is_in(&ids))
+            for grant in grants_of(&ids)
                 .order_by(crate::Grant::id)
+                .lock_for_update()
                 .get()
                 .await?
             {
@@ -341,6 +349,11 @@ impl Client {
         }))
         .await
     }
+}
+
+/// The grants given to the clients `ids` names.
+fn grants_of(ids: &[i64]) -> laravel::db::Builder<crate::Grant> {
+    crate::Grant::query().filter(crate::Grant::oauth_client_id.is_in(ids))
 }
 
 impl PendingClient {

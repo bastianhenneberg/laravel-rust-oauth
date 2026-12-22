@@ -1,4 +1,4 @@
-//! The queries removing a holder's clients costs, with one client and with many, and the row it locks first. Its own
+//! The queries removing a holder's clients costs, with one client and with many, and the order it locks rows in. Its own
 //! binary, with this one test: `db::listen` hears every query of the process, also those of another test running at
 //! the same time.
 
@@ -58,22 +58,31 @@ impl Heard {
         self.queries.load(Ordering::SeqCst)
     }
 
-    /// The first statement after the savepoint.
-    fn first(&self) -> String {
+    /// Whether the statements lock in the order every change of a grant takes: the grants' access tokens, then the
+    /// grants, then the clients; the grants read again under the clients come after them. Where the database locks no
+    /// rows, there is no order to keep.
+    fn lock_in_order(&self, driver: Driver) -> bool {
         let statements = self.statements.lock().unwrap_or_else(PoisonError::into_inner);
-        statements
-            .iter()
-            .find(|sql| !sql.starts_with("savepoint"))
-            .cloned()
-            .unwrap_or_default()
-    }
-}
+        let first_lock_of = |table: &str| {
+            statements.iter().position(|sql| {
+                sql.starts_with("select")
+                    && sql.ends_with("for update")
+                    && (sql.contains(&format!(r#"from "{table}""#)) || sql.contains(&format!("from `{table}`")))
+            })
+        };
 
-/// Whether `sql` reads the clients and, where the database locks rows, locks them.
-fn locks_the_clients(sql: &str, driver: Driver) -> bool {
-    let clients =
-        sql.starts_with("select") && (sql.contains(r#"from "oauth_clients""#) || sql.contains("from `oauth_clients`"));
-    clients && (driver == Driver::Sqlite || sql.ends_with("for update"))
+        match (
+            first_lock_of("api_tokens"),
+            first_lock_of("oauth_grants"),
+            first_lock_of("oauth_clients"),
+        ) {
+            _ if driver == Driver::Sqlite => true,
+            (Some(tokens), Some(grants), Some(clients)) => tokens < grants && grants < clients,
+            // Nothing granted: there are only the clients to lock.
+            (None, _, Some(_)) => true,
+            _ => false,
+        }
+    }
 }
 
 #[laravel::test(app = common::create)]
@@ -86,24 +95,29 @@ async fn removing_the_clients_of_a_holder_costs_the_same_queries_for_one_as_for_
         heard.start();
         assert_eq!(Client::remove_acting_for_holder(&account).await?, removed);
         let cost = heard.stop();
-        // A token request and a new secret lock the client's row before its grant; so does removing it, or the two
-        // wait for each other, and a token asked for meanwhile outlives its client.
-        let first = heard.first();
-        assert!(locks_the_clients(&first, driver), "on {driver:?}: {first}");
+        // Revoking a token locks it before its grant, and deleting its holder goes on to the clients: removing
+        // them takes the same order, or the two wait for each other.
+        assert!(heard.lock_in_order(driver), "on {driver:?}");
 
         Ok(cost)
     };
 
     let one = cost(service_with_clients(&app, "One", 1, 0).await?, 1).await?;
     let four = cost(service_with_clients(&app, "Four", 4, 0).await?, 4).await?;
-    // A savepoint, the clients, their grants, deleting the clients, the release.
-    assert_eq!((one, four), (5, 5));
+    // The clients and their grants, a savepoint, the clients locked, their grants read again under them, deleting the
+    // clients, the release.
+    assert_eq!((one, four), (7, 7));
 
-    // Each grant still ends on its own, as `Grant::revoke` ends it.
+    // The grants' tokens, refresh tokens and rows are locked together, and each grant still ends on its own, as
+    // `Grant::revoke` ends it.
     let one_grant = cost(service_with_clients(&app, "Granted once", 3, 1).await?, 3).await?;
+    let two_grants = cost(service_with_clients(&app, "Granted twice", 3, 2).await?, 3).await?;
     let three_grants = cost(service_with_clients(&app, "Granted thrice", 3, 3).await?, 3).await?;
-    let per_grant = one_grant - one;
-    assert_eq!(three_grants, one + 3 * per_grant, "{one_grant} with one grant");
+    assert_eq!(
+        three_grants - two_grants,
+        two_grants - one_grant,
+        "{one_grant} with one grant"
+    );
 
     // The counter sees what it should: removed one by one, every client costs queries of its own.
     let clients = Client::acting_for_holder(&service_with_clients(&app, "One by one", 4, 0).await?).await?;
@@ -112,9 +126,8 @@ async fn removing_the_clients_of_a_holder_costs_the_same_queries_for_one_as_for_
         client.remove().await?;
     }
     let one_by_one = heard.stop();
-    assert_eq!(one_by_one, 4 * 5);
-    let first = heard.first();
-    assert!(locks_the_clients(&first, driver), "on {driver:?}: {first}");
+    assert_eq!(one_by_one, 4 * 6);
+    assert!(heard.lock_in_order(driver), "on {driver:?}");
 
     Ok(())
 }

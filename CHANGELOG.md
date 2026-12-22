@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- A token request (`client_credentials`) or a refresh at the same moment as the revocation of the token before it, the
+  deletion of its holder or the removal of its client could deadlock and answer `500`. Revoking a token locks it first
+  and the grant after; issuing a token locked the grant first and the token after, and removing a client or giving it a
+  new secret locked the client first. Every change of a grant now takes one order: its access token, its refresh
+  tokens, the grant, then its client. A token request or refresh whose token changed hands while it waited starts again
+  from what is stored now; a client whose holder was deleted meanwhile gets `invalid_client`, a refresh whose grant
+  ended `invalid_grant`.
+- On MySQL and MariaDB, a deletion that finds a token through its holder and a request that locked it by its key can
+  still each hold half of the same row. A token request or refresh the database ends for such a conflict starts again,
+  as an exchange does, up to three times in all, and then answers `503` `temporarily_unavailable` with `Retry-After`
+  instead of a `500`. The deletion may be the one the database ends; it can be tried again.
+- `Client::remove` and `remove_acting_for_holder` lock the clients' grants and their tokens before the clients' rows,
+  and read the grants again under them, so a grant started meanwhile ends too. Removing a client costs six queries
+  instead of five, with one or many grants three more, once; `remove_acting_for_holder` still costs the same queries for
+  one client as for many.
+
 ## 0.9.0 – 2026-12-21
 
 ### Added

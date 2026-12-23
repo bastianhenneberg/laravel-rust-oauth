@@ -44,10 +44,10 @@ ui = ["laravel-rust/inertia", "dep:laravel-rust-wayfinder", "typescript"]
 typescript = ["dep:ts-rs"]
 
 [dependencies]
-laravel-rust = { version = "0.4.0", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.5.0", default-features = false, features = ["database"] }
 # The tokens a client gets are API tokens of this package, bound to the resource it asked for: the MCP endpoint and
 # every other route that takes them check them as they check every token.
-laravel-rust-api-tokens = "0.7.2"
+laravel-rust-api-tokens = "0.8.0"
 # The framework logs through tracing (MIT) and brings it along: why a client's metadata document was refused.
 tracing = "0.1"
 # Come with the framework already: the JSON answers, the metadata documents of clients and the Inertia props.
@@ -76,7 +76,7 @@ tokio = { version = "1", default-features = false, features = ["net"] }
 futures-core = "0.3"
 # The props of the pages as typed structs (MIT, ours, the companion of the framework's Inertia): `wayfinder:generate`
 # writes their TypeScript into the application, so a page reads exactly what its handler sends. Only with `ui`.
-laravel-rust-wayfinder = { version = "0.4.0", optional = true }
+laravel-rust-wayfinder = { version = "0.5.0", optional = true }
 # The TypeScript of the types the props use (MIT, the most used Rust-to-TypeScript crate); part of wayfinder's API.
 ts-rs = { version = "12", optional = true }
 
@@ -93,7 +93,7 @@ aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sy
 num-bigint = "0.4"
 # tower (MIT), axum's own: the boot's test sends a request through the router, as a server that boots late would.
 tower = { version = "0.5", features = ["util"] }
-laravel-rust = { version = "0.4.0", default-features = false, features = [
+laravel-rust = { version = "0.5.0", default-features = false, features = [
     "database",
     "database-postgres",
     "database-mysql",

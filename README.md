@@ -32,10 +32,10 @@ This is a community package. It is not made, maintained or endorsed by Laravel.
 
 ## Quick start
 
-Laravel for Rust 0.4 · Rust 1.99. You need a database driver and the framework's `features` table
-(`laravel::feature::table!()`), which a new application doesn't have, `laravel-rust-api-tokens` 0.7,
-`laravel-rust-mcp-access` 0.11 for the endpoint agents connect to, and `APP_URL` set to the address agents reach; for
-the pages (`ui`), Inertia with React, `laravel-rust-wayfinder` 0.4 with its provider, the shadcn/ui components
+Laravel for Rust 0.5 · Rust 1.99. You need a database driver and the framework's `features` table
+(`laravel::feature::table!()`), which a new application doesn't have, `laravel-rust-api-tokens` 0.8,
+`laravel-rust-mcp-access` 0.12 for the endpoint agents connect to, and `APP_URL` set to the address agents reach; for
+the pages (`ui`), Inertia with React, `laravel-rust-wayfinder` 0.5 with its provider, the shadcn/ui components
 `laravel oauth:ui` names, and a `DataTable` component of your own, handed to the pages with `<OAuthUi DataTable={…}>`.
 
 ```sh

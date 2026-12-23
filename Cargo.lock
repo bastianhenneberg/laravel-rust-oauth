@@ -2223,7 +2223,7 @@ dependencies = [
  "laravel-rust-api-tokens",
  "laravel-rust-support",
  "laravel-rust-wayfinder",
- "num-bigint 0.4.8",
+ "num-bigint 0.5.1",
  "rustls",
  "serde",
  "serde_json",

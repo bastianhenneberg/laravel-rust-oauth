@@ -968,3 +968,85 @@ async fn a_person_deleted_after_a_later_exchange_takes_the_new_grant_along(_app:
     })
     .await
 }
+
+#[laravel::test(app = beside_the_test_database)]
+async fn a_new_code_waits_for_a_grant_that_ends_without_holding_what_its_end_takes(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_new_code_", async |app| {
+        let (ada, _connected, _refresh_token) = a_person_with_an_agent(app).await?;
+
+        a_new_code_waits_for_the_end_of_the_grant_of(app, &ada).await
+    })
+    .await
+}
+
+/// As an agent's that nobody used for a while: `api-tokens:prune` took its access token, the grant lasts.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_new_code_waits_for_the_end_of_a_grant_without_an_access_token(_app: Application) -> laravel::Result<()> {
+    on_own_database("oauth_races_pruned_", async |app| {
+        let (ada, connected, _refresh_token) = a_person_with_an_agent(app).await?;
+        run(&format!(
+            "DELETE FROM api_tokens WHERE id = {}",
+            token_of(&connected).await?.id
+        ))
+        .await?;
+        // Somebody's newer token: MySQL would lock the end of the table, where the exchange stores its own.
+        a_person_with_an_agent(app).await?;
+
+        a_new_code_waits_for_the_end_of_the_grant_of(app, &ada).await
+    })
+    .await
+}
+
+/// Locks `person`'s only grant as its end does, by keys: its access token, its refresh tokens, then its row. Its end
+/// then deletes them, which takes their entries in the holder's index too: the exchange of the person's next code,
+/// which waits meanwhile, must not hold one of those. On PostgreSQL the exchange waits for none of it.
+async fn a_new_code_waits_for_the_end_of_the_grant_of(app: &Application, person: &User) -> laravel::Result<()> {
+    let grant = Grant::query()
+        .filter(Grant::holder_id.eq(person.id))
+        .first_or_fail()
+        .await?;
+    let next = agent().await?;
+    let code = consent(app, person, &next, "notes", &["notes"]).await;
+    let steps = Steps::default();
+
+    let ended = db::transaction(async |_| {
+        let of_the_person = format!(
+            "WHERE holder_type = 'user' AND holder_id = {} FOR UPDATE NOWAIT",
+            person.id
+        );
+        ApiToken::query()
+            .filter(ApiToken::id.is_in(grant.api_token_id))
+            .lock_for_update()
+            .get()
+            .await?;
+        run(&format!(
+            "SELECT id FROM oauth_refresh_tokens WHERE oauth_grant_id = {} FOR UPDATE",
+            grant.id
+        ))
+        .await?;
+        Grant::query().lock_for_update().find(grant.id).await?;
+        steps.holding.set();
+        for _ in 0..500 {
+            if steps.second_answered.is_done() || statements_waiting_for_a_lock().await? > 0 {
+                break;
+            }
+            laravel::task::sleep(20.milliseconds()).await;
+        }
+        run(&format!("SELECT id FROM api_tokens {of_the_person}")).await?;
+        run(&format!("SELECT id FROM oauth_grants {of_the_person}")).await
+    });
+    let exchanged = async {
+        steps.holding.wait().await?;
+        let answered = exchange(app, &next, &code).await;
+        steps.second_answered.set();
+        Ok::<_, laravel::Error>(answered)
+    };
+    let (ended, exchanged) = Box::pin(async { laravel::task::join!(ended, exchanged) }).await;
+
+    ended?;
+    exchanged?.assert_ok();
+    assert_eq!(grants_of(&next).await?, 1);
+    Ok(())
+}

@@ -310,11 +310,11 @@ to do.
   answers `insufficient_scope` with the scope it needs, as laravel-rust-mcp-access does for a tool that writes; the
   agent asks the person again, here.
 - **The agents' limit holds per database.** A code is exchanged under an advisory lock for the person on PostgreSQL and
-  a lock on the person's grants and the gap after them on MySQL and MariaDB, with their default isolation levels; SQLite
-  writes one transaction at a time. An exchange the database ends for a conflict with another at the same time (a
-  deadlock, a serialization failure, a lock waited for in vain, a row changed since it was read, or a busy SQLite
-  database) is tried up to three times in all, and then answers `503` `temporarily_unavailable` with `Retry-After`; so
-  are a token request and a refresh.
+  a lock on the person's grants, their tokens first, and the gap after them on MySQL and MariaDB, with their default
+  isolation levels; SQLite writes one transaction at a time. An exchange the database ends for a conflict with another
+  at the same time (a deadlock, a serialization failure, a lock waited for in vain, a row changed since it was read, or
+  a busy SQLite database) is tried up to three times in all, and then answers `503` `temporarily_unavailable` with
+  `Retry-After`; so are a token request and a refresh.
 - **One lock order.** Every change of a grant locks its access token first, then its refresh tokens, the grant and its
   client, as revoking a token and deleting its holder do: a token request at the same moment as either waits instead of
   deadlocking. An exchange locks its code before all of them, and so does removing a client with the client's unused
@@ -323,7 +323,9 @@ to do.
   grant's token while it waited, as that token would be locked after the grant. On MySQL and MariaDB a deletion that
   locks a token through its holder can still meet a request that locked it by its key; the database ends one of them. A
   token request starts again by itself; the transaction in which your application deletes a holder is yours to repeat:
-  `db::transaction_with_attempts(3, …)`.
+  `db::transaction_with_attempts(3, …)`. Deleting a person takes their tokens before their unused codes, removing a
+  client the other way round: when the person has an unused code for that very client, the two can deadlock, on
+  PostgreSQL too, and the database ends one of them. Call `Client::remove` again when it fails so.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole
   after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person
   starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several

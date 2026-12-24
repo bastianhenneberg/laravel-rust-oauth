@@ -698,8 +698,8 @@ impl Grant {
 
     /// [`count_lasting`](Self::count_lasting), under a lock that makes every other grant for `holder` wait until this
     /// transaction ends. Postgres takes an advisory lock for the holder, which also holds while they have no grant yet;
-    /// MySQL and MariaDB lock the holder's grants and the gap where a new one would go; SQLite lets one transaction
-    /// write at a time.
+    /// MySQL and MariaDB lock the holder's grants, with their tokens first, and the gap where a new one would go;
+    /// SQLite lets one transaction write at a time.
     pub(crate) async fn count_lasting_locked(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<u64> {
         let lasting = Self::lasting(holder, valid_since);
         match db::default_connection()?.driver() {
@@ -710,7 +710,17 @@ impl Grant {
                     .await?;
                 lasting.count().await
             }
-            Driver::MySql | Driver::MariaDb => lasting.lock_for_update().count().await,
+            Driver::MySql | Driver::MariaDb => {
+                // By their keys and in the order a grant that ends takes them: the count alone would find each grant
+                // through its holder's index and lock it there first, where the grant's end comes last.
+                let given = Grant::query()
+                    .filter(Grant::holder_type.eq(holder.kind.as_str()))
+                    .filter(Grant::holder_id.eq(holder.id))
+                    .get()
+                    .await?;
+                Self::hold_all(&given).await?;
+                lasting.lock_for_update().count().await
+            }
             Driver::Sqlite => lasting.count().await,
         }
     }

@@ -15,7 +15,6 @@ use laravel::http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, PRAGMA, 
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel_rust_api_tokens::ApiToken;
-use laravel_rust_support::ClientKey;
 use serde::Serialize;
 
 use crate::assertion::{ASSERTION_TYPE, Assertion, SIGNING_ALGS};
@@ -206,7 +205,7 @@ pub async fn revoke(request: Request) -> laravel::Result<Response> {
 /// counted.
 async fn count_attempt(request: &Request) -> laravel::Result<()> {
     let settings = laravel::resolve::<Settings>().await?;
-    let key = format!("oauth:{}", ClientKey::from(request.ip()));
+    let key = format!("oauth:{}", request.ip_network());
     rate_limit::attempt(&key, Limit::per_minute(settings.client_requests_per_minute)).await??;
 
     Ok(())

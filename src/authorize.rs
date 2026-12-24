@@ -21,7 +21,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
-use laravel_rust_support::{ClientKey, random_token};
+use laravel_rust_support::random_token;
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, ClientKind};
@@ -126,7 +126,7 @@ pub(crate) enum Untrusted {
 
 /// `GET /oauth/authorize`: checks the client's request and asks the signed-in person.
 pub async fn show(session: Session, request: Request) -> laravel::Result<Response> {
-    let client = ClientKey::from(request.ip());
+    let client = request.ip_network();
     rate_limit::attempt(&format!("oauth:authorize:{client}"), Limit::per_hour(PAGES_PER_HOUR)).await??;
     let settings = laravel::resolve::<Settings>().await?;
     let Some(query) = parameters(request.uri().query().unwrap_or_default()) else {

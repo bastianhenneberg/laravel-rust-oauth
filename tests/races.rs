@@ -769,12 +769,26 @@ async fn statements_waiting_for_a_lock() -> laravel::Result<i64> {
     Ok(waiting.unwrap_or_default())
 }
 
+/// `deleted`, the deletion of `person`, or its next attempt: MariaDB ends a transaction that locks a row changed since
+/// it read it, which is the application's to try again. Not after a deadlock, which there must be none of.
+async fn deleted_at_last(person: &User, deleted: laravel::Result<()>) -> laravel::Result<()> {
+    match deleted {
+        Err(changed) if mysql_errno(&changed) == Some(1020) => delete_person(person).await,
+        deleted => deleted,
+    }
+}
+
 /// Whether MySQL or MariaDB ended the transaction for a deadlock or a row changed since it was read.
 fn is_a_conflict(error: &laravel::Error) -> bool {
+    matches!(mysql_errno(error), Some(1020 | 1213))
+}
+
+/// The number MySQL or MariaDB gave the error.
+fn mysql_errno(error: &laravel::Error) -> Option<u16> {
     error
         .downcast_ref::<db::DatabaseError>()
         .and_then(db::DatabaseError::as_server_error)
-        .is_some_and(|server| matches!(server.mysql_errno, Some(1020 | 1213)))
+        .and_then(|server| server.mysql_errno)
 }
 
 fn driver() -> laravel::Result<Driver> {
@@ -789,4 +803,168 @@ async fn run(sql: &str) -> laravel::Result<()> {
         .await?;
 
     Ok(())
+}
+
+/// Disconnecting holds the grant's token and waits for its refresh tokens when the agent's used code comes again. The
+/// grant's end clears the code's reference to it, so whoever waits for the token must not hold the code.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_used_code_sent_again_while_the_person_disconnects_finds_the_grant_ended(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_used_code_", async |app| {
+        let ada = User::named("Ada").await?;
+        let agent = agent().await?;
+        let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+        exchange(app, &agent, &code).await.assert_ok();
+        let grant = Grant::query().first_or_fail().await?;
+        let steps = Steps::default();
+
+        let held = db::transaction(async |_| {
+            run("SELECT * FROM oauth_refresh_tokens FOR UPDATE").await?;
+            steps.holding.set();
+            until_waiting(1).await?;
+            steps.first_waits.set();
+            until_waiting(2).await?;
+            // Past PostgreSQL's deadlock_timeout of one second, so the replay has looked for a deadlock already.
+            laravel::task::sleep(1500.milliseconds()).await;
+            Ok(())
+        });
+        let disconnected = async {
+            steps.holding.wait().await?;
+            Ok::<_, laravel::Error>(laravel_rust_oauth::disconnect(&ada, grant.id).await)
+        };
+        let again = async {
+            steps.first_waits.wait().await?;
+            Ok::<_, laravel::Error>(exchange(app, &agent, &code).await)
+        };
+        let (held, disconnected, again) = Box::pin(async { laravel::task::join!(held, disconnected, again) }).await;
+        held?;
+        let (disconnected, again) = (disconnected?, again?);
+
+        assert!(disconnected?);
+        assert_eq!(again.status(), 400, "{}", again.text());
+        assert_eq!(again.json()["error"], "invalid_grant");
+        assert_eq!(grants_of(&agent).await?, 0);
+        Ok(())
+    })
+    .await
+}
+
+/// Disconnecting holds the grant's token and waits for its refresh tokens when the client is removed. The removal must
+/// not hold the used code, which the grant's end clears last.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_client_removed_while_the_person_disconnects_goes_with_its_grant(_app: Application) -> laravel::Result<()> {
+    on_own_database("oauth_races_disconnect_", async |app| {
+        let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;
+        let grant = Grant::query().first_or_fail().await?;
+        let steps = Steps::default();
+
+        let held = db::transaction(async |_| {
+            run("SELECT * FROM oauth_refresh_tokens FOR UPDATE").await?;
+            steps.holding.set();
+            until_waiting(1).await?;
+            steps.first_waits.set();
+            until_waiting(2).await?;
+            // Past PostgreSQL's deadlock_timeout of one second, so the removal has looked for a deadlock already.
+            laravel::task::sleep(1500.milliseconds()).await;
+            Ok(())
+        });
+        let disconnected = async {
+            steps.holding.wait().await?;
+            Ok::<_, laravel::Error>(laravel_rust_oauth::disconnect(&ada, grant.id).await)
+        };
+        let removed = async {
+            steps.first_waits.wait().await?;
+            Ok::<_, laravel::Error>(agent.clone().remove().await)
+        };
+        let (held, disconnected, removed) = Box::pin(async { laravel::task::join!(held, disconnected, removed) }).await;
+        held?;
+        let (disconnected, removed) = (disconnected?, removed?);
+
+        assert!(disconnected?);
+        assert!(removed?);
+        assert_nothing_left_of_the_agent(&ada, &agent).await
+    })
+    .await
+}
+
+/// Once the access token is cleaned up, nothing but the refresh tokens and the grant is left to lock before the used
+/// code.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_person_deleted_while_they_disconnect_takes_the_grant_along(_app: Application) -> laravel::Result<()> {
+    on_own_database("oauth_races_person_goes_", async |app| {
+        let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;
+        run("DELETE FROM api_tokens").await?;
+        let grant = Grant::query().first_or_fail().await?;
+        let steps = Steps::default();
+
+        let held = db::transaction(async |_| {
+            run("SELECT * FROM oauth_refresh_tokens FOR UPDATE").await?;
+            steps.holding.set();
+            until_waiting(1).await?;
+            steps.first_waits.set();
+            until_waiting(2).await?;
+            // Past PostgreSQL's deadlock_timeout of one second, so the deletion has looked for a deadlock already.
+            laravel::task::sleep(1500.milliseconds()).await;
+            Ok(())
+        });
+        let disconnected = async {
+            steps.holding.wait().await?;
+            Ok::<_, laravel::Error>(laravel_rust_oauth::disconnect(&ada, grant.id).await)
+        };
+        let deleted = async {
+            steps.first_waits.wait().await?;
+            Ok::<_, laravel::Error>(delete_person(&ada).await)
+        };
+        let (held, disconnected, deleted) = Box::pin(async { laravel::task::join!(held, disconnected, deleted) }).await;
+        held?;
+        let (disconnected, deleted) = (disconnected?, deleted?);
+
+        assert!(disconnected?);
+        deleted_at_last(&ada, deleted).await?;
+        assert_eq!(grants_of(&agent).await?, 0);
+        assert!(User::query().find(ada.id).await?.is_none());
+        Ok(())
+    })
+    .await
+}
+
+/// The application's transaction read something before it deletes the person, so on MySQL and MariaDB its plain reads
+/// see nothing of the code that was given and exchanged since.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_person_deleted_after_a_later_exchange_takes_the_new_grant_along(_app: Application) -> laravel::Result<()> {
+    on_own_database("oauth_races_snapshot_", async |app| {
+        let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;
+        let steps = Steps::default();
+
+        let deleted = async {
+            Ok::<_, laravel::Error>(
+                db::transaction(async |_| {
+                    assert_eq!(grants_of(&agent).await?, 1);
+                    steps.holding.set();
+                    steps.first_answered.wait().await?;
+                    ada.forget_token_holder().await?;
+                    ada.clone().delete().await
+                })
+                .await,
+            )
+        };
+        let connected = async {
+            steps.holding.wait().await?;
+            let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+            let tokens = exchange(app, &agent, &code).await;
+            steps.first_answered.set();
+            Ok::<_, laravel::Error>(tokens)
+        };
+        let (deleted, connected) = Box::pin(async { laravel::task::join!(deleted, connected) }).await;
+        let (deleted, connected) = (deleted?, connected?);
+        connected.assert_ok();
+        deleted_at_last(&ada, deleted).await?;
+
+        assert_eq!(grants_of(&agent).await?, 0);
+        assert_eq!(tokens_of(ada.holder_kind(), ada.id).await?, 0);
+        assert_eq!(db::table("oauth_authorization_codes").count().await?, 0);
+        Ok(())
+    })
+    .await
 }

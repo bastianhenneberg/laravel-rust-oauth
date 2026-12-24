@@ -376,50 +376,64 @@ impl Client {
     }
 }
 
-/// Clients and the grants given to them, read before the transaction that changes them, to know what to lock.
+/// Clients, their unused codes and the grants given to them, read before the transaction that changes them, to know
+/// what to lock.
 struct Seen {
+    clients: Vec<Client>,
+    codes: Vec<i64>,
+    grants: Vec<Grant>,
+}
+
+/// Clients and the grants given to them, locked.
+struct Locked {
     clients: Vec<Client>,
     grants: Vec<Grant>,
 }
 
 impl Seen {
     async fn given_to(clients: Vec<Client>) -> laravel::Result<Self> {
+        let codes = AuthorizationCode::unused_of(&with_codes(&clients)).await?;
         let grants = grants_of(&clients).get().await?;
 
-        Ok(Self { clients, grants })
+        Ok(Self { clients, codes, grants })
     }
 
     /// Locks the clients `selected` finds now and their grants, in the order every change of a grant takes: the
-    /// clients' codes, the grants' tokens and refresh tokens, the grants, then the clients.
+    /// clients' unused codes, the grants' tokens and refresh tokens, the grants, then the clients.
     ///
     /// Codes and grants are read again under the clients' rows, where no new ones come any more. With one that isn't
     /// locked yet the change starts `Again`, unless this is its last `attempt`.
-    async fn hold(&self, selected: &Builder<Client>, attempt: u32) -> laravel::Result<Attempt<Self>> {
-        // A confidential client gets its tokens without a code.
-        let with_codes: Vec<i64> = self
-            .clients
-            .iter()
-            .filter(|client| client.kind != ClientKind::Confidential)
-            .map(|client| client.id)
-            .collect();
-        let codes = AuthorizationCode::hold_given_to(&with_codes).await?;
+    async fn hold(&self, selected: &Builder<Client>, attempt: u32) -> laravel::Result<Attempt<Locked>> {
+        let is_last = attempt >= LOCK_ATTEMPTS;
+        if !AuthorizationCode::hold_unused(&self.codes).await? && !is_last {
+            return Ok(Attempt::Again);
+        }
         Grant::hold_all(&self.grants).await?;
         let clients = selected.clone().order_by(Client::id).lock_for_update().get().await?;
         if clients.is_empty() {
-            return Ok(Attempt::Done(Self {
+            return Ok(Attempt::Done(Locked {
                 clients,
                 grants: Vec::new(),
             }));
         }
         let grants = grants_of(&clients).order_by(Grant::id).lock_for_update().get().await?;
-        if attempt < LOCK_ATTEMPTS
-            && !(Grant::are_held(&self.grants, &grants) && AuthorizationCode::are_held(&codes, &with_codes).await?)
-        {
+        let are_held = Grant::are_held(&self.grants, &grants)
+            && AuthorizationCode::are_held(&self.codes, &with_codes(&self.clients)).await?;
+        if !are_held && !is_last {
             return Ok(Attempt::Again);
         }
 
-        Ok(Attempt::Done(Self { clients, grants }))
+        Ok(Attempt::Done(Locked { clients, grants }))
     }
+}
+
+/// The keys of those of `clients` that get codes: a confidential client gets its tokens without one.
+fn with_codes(clients: &[Client]) -> Vec<i64> {
+    clients
+        .iter()
+        .filter(|client| client.kind != ClientKind::Confidential)
+        .map(|client| client.id)
+        .collect()
 }
 
 /// The grants given to `clients`.

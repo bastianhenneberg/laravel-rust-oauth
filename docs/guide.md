@@ -317,12 +317,13 @@ to do.
   are a token request and a refresh.
 - **One lock order.** Every change of a grant locks its access token first, then its refresh tokens, the grant and its
   client, as revoking a token and deleting its holder do: a token request at the same moment as either waits instead of
-  deadlocking. An exchange locks its code before all of them, and so does removing a client with the client's codes.
-  Removing clients or giving one a new secret starts again when a token request replaced a grant's token while it waited,
-  as that token would be locked after the grant. On MySQL and MariaDB a
-  deletion that locks a token through its holder can still meet a request that locked it by its key; the database ends
-  one of them. A token request starts again by itself; the transaction in which your application deletes a holder is
-  yours to repeat: `db::transaction_with_attempts(3, …)`.
+  deadlocking. An exchange locks its code before all of them, and so does removing a client with the client's unused
+  codes. A used code comes last, as the end of its grant clears its reference to it: one sent again ends its grant
+  without holding the code. Removing clients or giving one a new secret starts again when a token request replaced a
+  grant's token while it waited, as that token would be locked after the grant. On MySQL and MariaDB a deletion that
+  locks a token through its holder can still meet a request that locked it by its key; the database ends one of them. A
+  token request starts again by itself; the transaction in which your application deletes a holder is yours to repeat:
+  `db::transaction_with_attempts(3, …)`.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole
   after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person
   starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several

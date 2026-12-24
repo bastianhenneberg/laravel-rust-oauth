@@ -170,11 +170,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             return Ok(Err(OAuthError::InvalidGrant));
         };
         if code.used_at.is_some() {
-            if let Some(given) = code.oauth_grant_id
-                && let Some(grant) = Grant::query().find(given).await?
-            {
-                grant.revoke(RevokedBecause::CodeReused).await?;
-            }
+            // Its grant ends below, without this lock.
             return Ok(Err(OAuthError::InvalidGrant));
         }
         if !code.expires_at.is_future() || asked.redirect_uri != Some(code.redirect_uri.as_str()) {
@@ -228,10 +224,41 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     }))
     .await;
 
+    let exchanged = match exchanged {
+        Ok(Err(refused)) => end_grant_of_a_used_code(client, asked.code)
+            .await
+            .map(|()| Err(refused)),
+        exchanged => exchanged,
+    };
+
     match exchanged {
         Err(error) if is_a_conflict(&error) => Ok(Err(OAuthError::TemporarilyUnavailable)),
         exchanged => exchanged,
     }
+}
+
+/// Ends the grant `code` was exchanged for, as it came again; nothing for a code that wasn't used.
+///
+/// Without the code's lock: a grant that ends locks its token first and its code last, as deleting it clears the code's
+/// reference to it. A used code stays used, so nothing changes in between.
+async fn end_grant_of_a_used_code(client: &Client, code: &str) -> laravel::Result<()> {
+    let used = AuthorizationCode::query()
+        .filter(AuthorizationCode::code_hash.eq(SecretHash::of(code)))
+        .filter(AuthorizationCode::oauth_client_id.eq(client.id))
+        .first()
+        .await?;
+    let Some(given) = used.and_then(|code| code.oauth_grant_id) else {
+        return Ok(());
+    };
+    let Some(grant) = Grant::query().find(given).await? else {
+        return Ok(());
+    };
+    Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
+        grant.clone().revoke(RevokedBecause::CodeReused).await
+    }))
+    .await?;
+
+    Ok(())
 }
 
 /// How often a change is tried when the database ends it for a conflict.
@@ -544,24 +571,41 @@ async fn start(
 }
 
 impl AuthorizationCode {
-    /// Locks the codes given to the clients `ids` names and returns their keys. Before anything else a change of the
-    /// clients locks: an exchange locks its code first and its client's row last, for the grant it starts, and
-    /// deleting a client takes its codes along.
-    pub(crate) async fn hold_given_to(ids: &[i64]) -> laravel::Result<Vec<i64>> {
+    /// The keys of the unused codes given to the clients `ids` names, to lock with [`hold_unused`](Self::hold_unused).
+    /// Read without a lock: MySQL and MariaDB lock every row a locking read looks at, the used codes too.
+    pub(crate) async fn unused_of(ids: &[i64]) -> laravel::Result<Vec<i64>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
         let codes = AuthorizationCode::query()
             .filter(AuthorizationCode::oauth_client_id.is_in(ids))
-            .order_by(AuthorizationCode::id)
-            .lock_for_update()
+            .filter(AuthorizationCode::used_at.is_null())
             .get()
             .await?;
 
         Ok(codes.iter().map(|code| code.id).collect())
     }
 
-    /// Whether the clients `ids` names have no code besides `held`, the ones [`hold_given_to`](Self::hold_given_to)
+    /// Locks the codes `seen` names, by their keys, and returns whether all of them that are left are still unused.
+    /// Before anything else a change of their clients locks: an exchange locks its code first and its client's row
+    /// last, for the grant it starts, and deleting a client takes its codes along.
+    ///
+    /// Not the used ones: a grant that ends holds its token when it clears its code's reference to it.
+    pub(crate) async fn hold_unused(seen: &[i64]) -> laravel::Result<bool> {
+        if seen.is_empty() {
+            return Ok(true);
+        }
+        let codes = AuthorizationCode::query()
+            .filter(AuthorizationCode::id.is_in(seen))
+            .order_by(AuthorizationCode::id)
+            .lock_for_update()
+            .get()
+            .await?;
+
+        Ok(codes.iter().all(|code| code.used_at.is_none()))
+    }
+
+    /// Whether the clients `ids` names have no unused code besides `held`, the ones [`hold_unused`](Self::hold_unused)
     /// locked.
     pub(crate) async fn are_held(held: &[i64], ids: &[i64]) -> laravel::Result<bool> {
         if ids.is_empty() {
@@ -569,6 +613,7 @@ impl AuthorizationCode {
         }
         let others = AuthorizationCode::query()
             .filter(AuthorizationCode::oauth_client_id.is_in(ids))
+            .filter(AuthorizationCode::used_at.is_null())
             .filter(AuthorizationCode::id.is_not_in(held))
             .exists()
             .await?;

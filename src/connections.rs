@@ -103,7 +103,7 @@ pub async fn connections_of<H: HasApiTokens>(holder: &H) -> laravel::Result<Vec<
 }
 
 /// Ends the grant `id` of `holder` with its tokens, as the page's button does; `false` when `holder` has no grant
-/// with that key.
+/// with that key, or it ended at the same moment another way.
 ///
 /// # Errors
 ///
@@ -118,9 +118,8 @@ pub async fn disconnect<H: HasApiTokens>(holder: &H, id: i64) -> laravel::Result
     else {
         return Ok(false);
     };
-    grant.revoke(RevokedBecause::Revoked).await?;
 
-    Ok(true)
+    grant.revoke(RevokedBecause::Revoked).await
 }
 
 async fn connected(holder: &Holder, valid_since: Option<Timestamp>) -> laravel::Result<Vec<Connection>> {

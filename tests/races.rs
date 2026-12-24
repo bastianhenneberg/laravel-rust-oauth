@@ -198,6 +198,182 @@ async fn the_clients_of_a_holder_removed_while_one_request_replaces_a_token_and_
     .await
 }
 
+#[laravel::test(app = beside_the_test_database)]
+async fn a_client_removed_while_its_code_is_exchanged_takes_the_new_grant_along(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_exchange_first_", async |app| {
+        let ada = User::named("Ada").await?;
+        let agent = agent().await?;
+        let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+
+        let (exchanged, removed) = Box::pin(race_at(
+            Gate::Issuing,
+            exchange(app, &agent, &code),
+            agent.clone().remove(),
+        ))
+        .await?;
+
+        exchanged.assert_ok();
+        assert!(removed?);
+        assert_nothing_left_of_the_agent(&ada, &agent).await
+    })
+    .await
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn a_code_exchanged_while_its_client_is_removed_is_gone(_app: Application) -> laravel::Result<()> {
+    on_own_database("oauth_races_remove_first_", async |app| {
+        let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;
+        let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+
+        let (removed, exchanged) = Box::pin(race(agent.clone().remove(), exchange(app, &agent, &code))).await?;
+
+        assert!(removed?);
+        assert_eq!(exchanged.status(), 400, "{}", exchanged.text());
+        assert_eq!(exchanged.json()["error"], "invalid_grant");
+        assert_nothing_left_of_the_agent(&ada, &agent).await
+    })
+    .await
+}
+
+/// The removal locked the codes there were and waits for a token when another person allows the agent and exchanges
+/// their code. MySQL and MariaDB lock the gap where a new code would go, so there it waits for the removal.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_client_removed_while_a_new_code_comes_and_is_exchanged_goes_with_its_grant(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_new_code_", async |app| {
+        if driver()? != Driver::Postgres {
+            return Ok(());
+        }
+        let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;
+        let bob = User::named("Bob").await?;
+        let token = token_of(&agent).await?;
+        close(Gate::Issuing).await?;
+        let steps = Steps::default();
+
+        let gate = db::transaction(async |_| {
+            run("SELECT * FROM race_gate FOR UPDATE").await?;
+            steps.holding.set();
+            // The removal and the exchange, each for what the other side of this test holds.
+            until_waiting(2).await?;
+            steps.first_waits.set();
+            steps.token_released.wait().await?;
+            until_waiting(2).await
+        });
+        let token = async {
+            db::transaction(async |_| {
+                ApiToken::query().lock_for_update().find(token.id).await?;
+                steps.token_held.set();
+                steps.first_waits.wait().await
+            })
+            .await?;
+            steps.token_released.set();
+            Ok::<_, laravel::Error>(())
+        };
+        let removal = async {
+            steps.holding.wait().await?;
+            steps.token_held.wait().await?;
+            agent.clone().remove().await
+        };
+        let exchanged = async {
+            steps.token_held.wait().await?;
+            until_waiting(1).await?;
+            let code = consent(app, &bob, &agent, "notes", &["notes"]).await;
+            Ok::<_, laravel::Error>(exchange(app, &agent, &code).await)
+        };
+        let (gate, token, removed, exchanged) =
+            Box::pin(async { laravel::task::join!(gate, token, removal, exchanged) }).await;
+
+        gate?;
+        token?;
+        assert!(removed?);
+        exchanged?.assert_ok();
+        assert_nothing_left_of_the_agent(&ada, &agent).await?;
+        assert_nothing_left_of_the_agent(&bob, &agent).await
+    })
+    .await
+}
+
+/// The first token request starts the client's first grant while the removal, which saw none, waits for the client's
+/// row. A second side then locks that grant's token, as a revocation does, and asks for the grant once the removal
+/// waits for the token.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_client_removed_while_its_first_grant_starts_and_another_holds_the_token_goes(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_first_grant_", async |app| {
+        let import = ServiceAccount::named("Import").await?;
+        let new = Client::acting_for(&import, "Nightly")?.await?;
+        let secret = new.secret.as_ref().map_or_default(|secret| secret.expose().to_owned());
+        let nightly = new.client;
+        close(Gate::Issuing).await?;
+        let steps = Steps::default();
+
+        let gate = db::transaction(async |_| {
+            run("SELECT * FROM race_gate FOR UPDATE").await?;
+            steps.holding.set();
+            until_waiting(1).await?;
+            steps.first_waits.set();
+            // The request at the gate, and the client's row asked for twice.
+            until_waiting(3).await
+        });
+        let fetched = async {
+            steps.holding.wait().await?;
+            Ok::<_, laravel::Error>(fetch(app, &nightly, &secret).await)
+        };
+        // Gets the client's row before the removal does, and leaves it when the token is taken.
+        let client_row = async {
+            steps.first_waits.wait().await?;
+            db::transaction(async |_| {
+                Client::query().lock_for_update().find(nightly.id).await?;
+                steps.client_held.set();
+                steps.token_held.wait().await
+            })
+            .await?;
+            steps.client_released.set();
+            Ok::<_, laravel::Error>(())
+        };
+        let removal = async {
+            steps.first_waits.wait().await?;
+            until_waiting(2).await?;
+            nightly.clone().remove().await
+        };
+        let second = async {
+            steps.client_held.wait().await?;
+            db::transaction(async |_| {
+                let grant = Grant::query()
+                    .filter(Grant::oauth_client_id.eq(nightly.id))
+                    .first()
+                    .await?
+                    .ok_or_else(|| laravel::Error::msg("the client holds no grant"))?;
+                ApiToken::query()
+                    .lock_for_update()
+                    .find(grant.api_token_id.unwrap_or_default())
+                    .await?;
+                steps.token_held.set();
+                // The removal gets the client's row now, and then waits for the token.
+                steps.client_released.wait().await?;
+                until_waiting(1).await?;
+                Grant::query().lock_for_update().find(grant.id).await?;
+                Ok(())
+            })
+            .await
+        };
+        let (gate, fetched, client_row, removed, second) =
+            Box::pin(async { laravel::task::join!(gate, fetched, client_row, removal, second) }).await;
+
+        gate?;
+        client_row?;
+        fetched?.assert_ok();
+        assert!(removed?);
+        second?;
+        assert_nothing_left_of_the_client(&import, &nightly).await
+    })
+    .await
+}
+
 /// Runs `race` with the application on a database of its own and drops the database afterwards, whatever the race
 /// did. On SQLite, where one transaction writes at a time and nothing waits for a row, there is no race to run.
 async fn on_own_database(
@@ -327,10 +503,26 @@ async fn assert_nothing_left_of_the_client(import: &ServiceAccount, nightly: &Cl
     Ok(())
 }
 
-/// Runs `first` until it waits, at the gate before deleting an access token or for a row, then `second` until it
-/// waits or answers, and only then opens the gate. Both answers, whatever they are.
+async fn assert_nothing_left_of_the_agent(person: &User, agent: &Client) -> laravel::Result<()> {
+    assert!(Client::query().find(agent.id).await?.is_none());
+    assert_eq!(grants_of(agent).await?, 0);
+    assert_eq!(tokens_of(person.holder_kind(), person.id).await?, 0);
+    Ok(())
+}
+
+/// Runs `first` and `second` as [`race_at`] does, at the gate before an access token is deleted.
 async fn race<A, B>(first: impl Future<Output = A>, second: impl Future<Output = B>) -> laravel::Result<(A, B)> {
-    close_the_gate().await?;
+    race_at(Gate::Deleting, first, second).await
+}
+
+/// Runs `first` until it waits, at the gate or for a row, then `second` until it
+/// waits or answers, and only then opens the gate. Both answers, whatever they are.
+async fn race_at<A, B>(
+    gate: Gate,
+    first: impl Future<Output = A>,
+    second: impl Future<Output = B>,
+) -> laravel::Result<(A, B)> {
+    close(gate).await?;
     let steps = Steps::default();
     let (first, second) = (Box::pin(first), Box::pin(second));
 
@@ -362,7 +554,7 @@ async fn race_three<C>(
     secret: &str,
     change: impl Future<Output = C>,
 ) -> laravel::Result<(TestResponse, C, laravel::Result<()>)> {
-    close_the_gate().await?;
+    close(Gate::Deleting).await?;
     let steps = Steps::default();
     let change = Box::pin(change);
 
@@ -432,6 +624,9 @@ struct Steps {
     client_held: Step,
     first_answered: Step,
     grant_asked: Step,
+    token_held: Step,
+    client_released: Step,
+    token_released: Step,
 }
 
 #[derive(Default)]
@@ -461,20 +656,38 @@ impl Step {
     }
 }
 
-/// A trigger that makes every deletion of an access token wait for the gate's row.
-async fn close_the_gate() -> laravel::Result<()> {
+/// What waits at the gate.
+#[derive(Clone, Copy)]
+enum Gate {
+    /// Whoever issues an access token.
+    Issuing,
+    /// Whoever deletes one.
+    Deleting,
+}
+
+/// A trigger that makes every access token issued or deleted wait for the gate's row.
+async fn close(gate: Gate) -> laravel::Result<()> {
+    let change = match gate {
+        Gate::Issuing => "INSERT",
+        Gate::Deleting => "DELETE",
+    };
     run("CREATE TABLE race_gate (id integer PRIMARY KEY)").await?;
     run("INSERT INTO race_gate (id) VALUES (1)").await?;
     if driver()? == Driver::Postgres {
         run(
             "CREATE FUNCTION wait_at_the_gate() RETURNS trigger LANGUAGE plpgsql AS \
-             $$ BEGIN PERFORM 1 FROM race_gate FOR UPDATE; RETURN OLD; END $$",
+             $$ BEGIN PERFORM 1 FROM race_gate FOR UPDATE; RETURN COALESCE(NEW, OLD); END $$",
         )
         .await?;
-        run("CREATE TRIGGER gate BEFORE DELETE ON api_tokens FOR EACH ROW EXECUTE FUNCTION wait_at_the_gate()").await
+        run(&format!(
+            "CREATE TRIGGER gate BEFORE {change} ON api_tokens FOR EACH ROW EXECUTE FUNCTION wait_at_the_gate()"
+        ))
+        .await
     } else {
-        run("CREATE TRIGGER gate BEFORE DELETE ON api_tokens FOR EACH ROW \
-             SELECT id INTO @gate FROM race_gate WHERE id = 1 FOR UPDATE")
+        run(&format!(
+            "CREATE TRIGGER gate BEFORE {change} ON api_tokens FOR EACH ROW \
+             SELECT id INTO @gate FROM race_gate WHERE id = 1 FOR UPDATE"
+        ))
         .await
     }
 }

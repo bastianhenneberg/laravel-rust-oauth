@@ -11,6 +11,7 @@ use laravel::time::Timestamp;
 use laravel_rust_api_tokens::{Ability, ApiToken};
 use serde::Serialize;
 
+use crate::attempt::Attempt;
 use crate::client::{Client, ClientKind};
 use crate::error::OAuthError;
 use crate::events::{AccessGranted, GrantRevoked, RevokedBecause};
@@ -158,7 +159,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     // MySQL and MariaDB lock the gap where a person's first grant would go: two first codes exchanged at once each take
     // that lock, and each waits for the other to insert. The database ends one of them, which starts again and counts
     // the other's grant.
-    let exchanged = Box::pin(db::transaction_with_attempts(EXCHANGE_ATTEMPTS, async |_| {
+    let exchanged = Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
         let Some(mut code) = AuthorizationCode::query()
             .filter(AuthorizationCode::code_hash.eq(SecretHash::of(asked.code)))
             .filter(AuthorizationCode::oauth_client_id.eq(client.id))
@@ -233,8 +234,8 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     }
 }
 
-/// How often an exchange is tried when the database ends it for a conflict.
-const EXCHANGE_ATTEMPTS: u32 = 3;
+/// How often a change is tried when the database ends it for a conflict.
+const CONFLICT_ATTEMPTS: u32 = 3;
 
 /// Whether the database ended the transaction for a conflict with another at the same time: a deadlock, a
 /// serialization failure, a lock it waited for in vain, a row changed since it was read (MySQL and MariaDB) or a
@@ -284,7 +285,7 @@ async fn client_credentials_once(
     scopes: &[Ability],
     resource: &str,
     settings: &Settings,
-) -> laravel::Result<Attempt> {
+) -> laravel::Result<Attempt<Result<Tokens, OAuthError>>> {
     // Read before the transaction: on MySQL and MariaDB its first plain read fixes what it sees, and a first
     // request has to see what was stored once it holds the client's row.
     let seen = Grant::query()
@@ -312,7 +313,7 @@ async fn client_credentials_once(
             Client::query().lock_for_update().find(client.id).await?
         };
         if current.is_none_or(|current| current.secret_hash != client.secret_hash) {
-            return Ok(Attempt::Answered(Err(OAuthError::InvalidClient { basic: false })));
+            return Ok(Attempt::Done(Err(OAuthError::InvalidClient { basic: false })));
         }
         if held.is_none()
             && Grant::query()
@@ -353,38 +354,30 @@ async fn client_credentials_once(
             // this grant (RFC 6749 §5.2). Not `invalid_client`, which would send its operator after a secret that
             // is right, nor `invalid_scope`, which would have it ask for other scopes.
             Err(Refused::Holder | Refused::Older) => {
-                return Ok(Attempt::Answered(Err(OAuthError::UnauthorizedClient)));
+                return Ok(Attempt::Done(Err(OAuthError::UnauthorizedClient)));
             }
-            Err(Refused::Scopes) => return Ok(Attempt::Answered(Err(OAuthError::InvalidScope))),
+            Err(Refused::Scopes) => return Ok(Attempt::Done(Err(OAuthError::InvalidScope))),
         };
 
-        Ok(Attempt::Answered(Ok(started.tokens(settings, false).await?)))
+        Ok(Attempt::Done(Ok(started.tokens(settings, false).await?)))
     }))
     .await
 }
 
-/// How a token request's transaction ended: with an answer, or with a token that changed hands while it waited for it,
-/// so the request starts again from what is stored now. It takes nothing but locks before it knows, so starting again
-/// undoes nothing, and each new start follows a request that got its answer.
-enum Attempt {
-    Answered(Result<Tokens, OAuthError>),
-    Again,
-}
-
 /// The answer a token request's `attempt` came to, or `None` when it starts again. One the database ended for a conflict
 /// starts again as well, as an exchange does: on MySQL and MariaDB a deletion that finds a token through its holder
-/// and a request that locked it by its key can each hold half of the same row. After [`EXCHANGE_ATTEMPTS`] conflicts the
-/// client hears `temporarily_unavailable`.
+/// and a request that locked it by its key can each hold half of the same row. After [`CONFLICT_ATTEMPTS`] conflicts
+/// the client hears `temporarily_unavailable`.
 fn answered(
-    attempt: laravel::Result<Attempt>,
+    attempt: laravel::Result<Attempt<Result<Tokens, OAuthError>>>,
     conflicts: &mut u32,
 ) -> laravel::Result<Option<Result<Tokens, OAuthError>>> {
     match attempt {
-        Ok(Attempt::Answered(answer)) => Ok(Some(answer)),
+        Ok(Attempt::Done(answer)) => Ok(Some(answer)),
         Ok(Attempt::Again) => Ok(None),
         Err(error) if is_a_conflict(&error) => {
             *conflicts += 1;
-            Ok((*conflicts == EXCHANGE_ATTEMPTS).then_some(Err(OAuthError::TemporarilyUnavailable)))
+            Ok((*conflicts == CONFLICT_ATTEMPTS).then_some(Err(OAuthError::TemporarilyUnavailable)))
         }
         Err(error) => Err(error),
     }
@@ -418,19 +411,19 @@ async fn refresh_once(
     asked: &Refresh<'_>,
     people: Issuer,
     settings: &Settings,
-) -> laravel::Result<Attempt> {
+) -> laravel::Result<Attempt<Result<Tokens, OAuthError>>> {
     let Some(seen) = RefreshToken::query()
         .filter(RefreshToken::token_hash.eq(SecretHash::of(asked.token)))
         .first()
         .await?
     else {
-        return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+        return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
     };
     let Some(grant) = Grant::query().find(seen.oauth_grant_id).await? else {
-        return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+        return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
     };
     if grant.oauth_client_id != client.id {
-        return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+        return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
     }
     Box::pin(db::transaction(async |_| {
         let grant = match Grant::hold(grant).await? {
@@ -439,28 +432,28 @@ async fn refresh_once(
                 with_its_token: true,
             }) => grant,
             Some(_) => return Ok(Attempt::Again),
-            None => return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant))),
+            None => return Ok(Attempt::Done(Err(OAuthError::InvalidGrant))),
         };
         let Some(mut presented) = RefreshToken::query().lock_for_update().find(seen.id).await? else {
-            return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+            return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
         };
         if presented.rotated_at.is_some() {
             grant.revoke(RevokedBecause::RefreshTokenReused).await?;
-            return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+            return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
         }
         if !presented.expires_at.is_future() || !grant.expires_at.is_future() {
-            return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+            return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
         }
         if asked
             .resource
             .is_some_and(|resource| !is_resource(resource, &grant.resource))
         {
-            return Ok(Attempt::Answered(Err(OAuthError::InvalidTarget)));
+            return Ok(Attempt::Done(Err(OAuthError::InvalidTarget)));
         }
         let granted = scope::from_names(&grant.scopes.0, settings);
         let scopes = match &asked.scopes {
             Some(asked) if !asked.iter().all(|scope| granted.contains(scope)) => {
-                return Ok(Attempt::Answered(Err(OAuthError::InvalidScope)));
+                return Ok(Attempt::Done(Err(OAuthError::InvalidScope)));
             }
             Some(asked) => asked.clone(),
             None => granted,
@@ -471,9 +464,9 @@ async fn refresh_once(
             Ok(issued) => issued,
             Err(Refused::Older) => {
                 grant.revoke(RevokedBecause::CredentialsChanged).await?;
-                return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant)));
+                return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
             }
-            Err(_) => return Ok(Attempt::Answered(Err(OAuthError::InvalidGrant))),
+            Err(_) => return Ok(Attempt::Done(Err(OAuthError::InvalidGrant))),
         };
         update!(presented {
             rotated_at: Some(laravel::now().timestamp()),
@@ -482,7 +475,7 @@ async fn refresh_once(
         let mut started = Started { grant, issued };
         started.hold_new_token().await?;
 
-        Ok(Attempt::Answered(Ok(started.tokens(settings, true).await?)))
+        Ok(Attempt::Done(Ok(started.tokens(settings, true).await?)))
     }))
     .await
 }
@@ -548,6 +541,40 @@ async fn start(
     .await?;
 
     Ok(Ok(Started { grant, issued: first }))
+}
+
+impl AuthorizationCode {
+    /// Locks the codes given to the clients `ids` names and returns their keys. Before anything else a change of the
+    /// clients locks: an exchange locks its code first and its client's row last, for the grant it starts, and
+    /// deleting a client takes its codes along.
+    pub(crate) async fn hold_given_to(ids: &[i64]) -> laravel::Result<Vec<i64>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let codes = AuthorizationCode::query()
+            .filter(AuthorizationCode::oauth_client_id.is_in(ids))
+            .order_by(AuthorizationCode::id)
+            .lock_for_update()
+            .get()
+            .await?;
+
+        Ok(codes.iter().map(|code| code.id).collect())
+    }
+
+    /// Whether the clients `ids` names have no code besides `held`, the ones [`hold_given_to`](Self::hold_given_to)
+    /// locked.
+    pub(crate) async fn are_held(held: &[i64], ids: &[i64]) -> laravel::Result<bool> {
+        if ids.is_empty() {
+            return Ok(true);
+        }
+        let others = AuthorizationCode::query()
+            .filter(AuthorizationCode::oauth_client_id.is_in(ids))
+            .filter(AuthorizationCode::id.is_not_in(held))
+            .exists()
+            .await?;
+
+        Ok(!others)
+    }
 }
 
 impl Started {
@@ -654,17 +681,18 @@ impl Grant {
     }
 
     /// Ends the grant before its time: its refresh tokens and its access token stop working at once, told as
-    /// [`GrantRevoked`] in the same transaction.
+    /// [`GrantRevoked`] in the same transaction. Returns whether this call ended it: `false` when it had ended already,
+    /// such as by another request at the same moment.
     ///
     /// # Errors
     ///
     /// When it can't be deleted, or a listener of the event in the transaction fails.
-    pub async fn revoke(self, reason: RevokedBecause) -> laravel::Result<()> {
+    pub async fn revoke(self, reason: RevokedBecause) -> laravel::Result<bool> {
         Box::pin(db::transaction(async |_| {
             // Its access token may have changed hands since the grant was loaded: the one it holds now is the one to
             // end.
             let Some(Held { grant: current, .. }) = Grant::hold(self).await? else {
-                return Ok(());
+                return Ok(false);
             };
             let client = Client::query().find(current.oauth_client_id).await?;
             let revoked = GrantRevoked {
@@ -676,8 +704,9 @@ impl Grant {
                 reason,
             };
             current.end_quietly().await?;
+            revoked.dispatch().await?;
 
-            revoked.dispatch().await
+            Ok(true)
         }))
         .await
     }

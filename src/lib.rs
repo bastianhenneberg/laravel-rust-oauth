@@ -33,6 +33,7 @@
 )]
 
 mod assertion;
+mod attempt;
 mod authorize;
 mod client;
 mod commands;

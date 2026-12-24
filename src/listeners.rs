@@ -24,6 +24,12 @@ async fn end_grants_of_revoked_tokens(event: Event<TokensRevoked>) -> laravel::R
 async fn forget_a_deleted_holder(event: Event<TokenHolderDeleted>) -> laravel::Result<()> {
     let (kind, id) = (event.holder_type.as_str(), event.holder_id);
 
+    // Before the grants, as an exchange locks its code first.
+    AuthorizationCode::query()
+        .filter(AuthorizationCode::holder_type.eq(kind))
+        .filter(AuthorizationCode::holder_id.eq(id))
+        .delete()
+        .await?;
     for grant in Grant::query()
         .filter(Grant::holder_type.eq(kind))
         .filter(Grant::holder_id.eq(id))
@@ -33,11 +39,6 @@ async fn forget_a_deleted_holder(event: Event<TokenHolderDeleted>) -> laravel::R
         grant.revoke(RevokedBecause::HolderDeleted).await?;
     }
     Client::remove_acting_for(&Holder::new(kind, id)).await?;
-    AuthorizationCode::query()
-        .filter(AuthorizationCode::holder_type.eq(kind))
-        .filter(AuthorizationCode::holder_id.eq(id))
-        .delete()
-        .await?;
 
     Ok(())
 }

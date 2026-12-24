@@ -22,8 +22,10 @@ pub struct OwnDatabase {
 impl OwnDatabase {
     /// Makes the database, after dropping those that runs which panicked left behind; on SQLite, which keeps each
     /// database in a file of its own, none.
+    #[expect(clippy::print_stderr, reason = "a test that runs nothing on this database says so")]
     pub async fn make(prefix: &str) -> laravel::Result<Option<Self>> {
         if db::default_connection()?.driver() == Driver::Sqlite {
+            eprintln!("skipped on SQLite: one transaction writes at a time there, so nothing waits for a row");
             return Ok(None);
         }
         drop_the_databases_runs_left(prefix).await?;

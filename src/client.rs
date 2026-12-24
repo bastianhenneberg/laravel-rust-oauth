@@ -8,7 +8,7 @@
 
 use std::pin::Pin;
 
-use laravel::db::Json;
+use laravel::db::{self, Builder, Json};
 use laravel::http::client::reqwest;
 use laravel::model::{create, model, update};
 use laravel::prelude::*;
@@ -18,7 +18,9 @@ use laravel_rust_api_tokens::{HasApiTokens, stored_holder_id};
 use laravel_rust_support::random_token;
 use serde::{Deserialize, Serialize};
 
-use crate::events::{ClientDeleted, ClientRegistered, ClientSecretRotated};
+use crate::attempt::Attempt;
+use crate::events::{ClientDeleted, ClientRegistered, ClientSecretRotated, RevokedBecause};
+use crate::grant::{AuthorizationCode, Grant};
 use crate::holders::Holder;
 use crate::messages::{CLIENT_NAME_INVALID, REDIRECT_URI_INVALID, REDIRECT_URIS_REQUIRED};
 use crate::secret::{self, PlainSecret, SecretHash};
@@ -26,12 +28,11 @@ use crate::secret::{self, PlainSecret, SecretHash};
 /// How a client secret begins, so secret scanners recognize one.
 const SECRET_PREFIX: &str = "oauth_cs_";
 
-/// How often removing clients or giving one a new secret is tried when one of their grants changed while it waited
-/// for the grant's token: a token request replaced the token, or a first one started a grant. That grant's token would
-/// be locked only after the grant and the client's row, and a request holding the token while it waits for the grant
-/// would deadlock with it. Up to then the attempt took nothing but locks, so it starts again; each new start follows a
-/// request that got its answer. The last attempt goes on with what it holds.
-const GRANT_CHANGE_ATTEMPTS: u32 = 3;
+/// How often a change of clients is tried when what it has to lock changed while it waited: a token request replaced a
+/// grant's token or started a first grant, or a person's consent gave a new code. Those would be locked only after the
+/// client's row, and a request that holds one while it waits for a row held here would deadlock with it. Up to then
+/// the attempt took nothing but locks, so it starts again; the last one goes on with what it holds.
+const LOCK_ATTEMPTS: u32 = 3;
 
 /// The longest name a client may have.
 pub(crate) const LONGEST_NAME: usize = 100;
@@ -223,89 +224,78 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// `404` for a client that isn't confidential, or when the secret can't be stored.
+    /// `404` for a client that isn't confidential or was removed meanwhile, or when the secret can't be stored.
     pub async fn rotate_secret(&mut self) -> laravel::Result<PlainSecret> {
         laravel::abort_unless(self.kind == ClientKind::Confidential, 404)?;
         let (plain, hash) = secret::generate(SECRET_PREFIX)?;
+        let itself = Client::query().filter(Client::id.eq(self.id));
         let mut attempt = 1;
         loop {
-            let seen = self.grants().get().await?;
-            let rotated = Box::pin(laravel::db::transaction(async |_| {
-                // The client's grants and their tokens first, as revoking a token locks them, and the client's row
-                // after: a token request that holds the grant meanwhile is waited for, and its token ends with the
-                // grant.
-                crate::Grant::hold_all(&seen).await?;
-                Client::query().lock_for_update().find(self.id).await?;
-                let grants = self.grants().lock_for_update().get().await?;
-                if attempt < GRANT_CHANGE_ATTEMPTS && !crate::Grant::are_held(&seen, &grants) {
-                    return Ok(false);
-                }
-                update!(self {
+            let seen = Seen::given_to(vec![self.clone()]).await?;
+            let rotated = Box::pin(db::transaction(async |_| {
+                let Attempt::Done(held) = seen.hold(&itself, attempt).await? else {
+                    return Ok(Attempt::Again);
+                };
+                let Some(mut client) = held.clients.into_iter().next() else {
+                    return Err(laravel::abort(404));
+                };
+                update!(client {
                     secret_hash: Some(hash.clone())
                 })
                 .await?;
-                for grant in grants {
-                    grant.revoke(crate::events::RevokedBecause::SecretRotated).await?;
+                for grant in held.grants {
+                    grant.revoke(RevokedBecause::SecretRotated).await?;
                 }
                 ClientSecretRotated {
-                    client_id: self.client_id.clone(),
-                    name: self.name.clone(),
-                    holder_type: self.holder_type.clone(),
-                    holder_id: self.holder_id,
+                    client_id: client.client_id.clone(),
+                    name: client.name.clone(),
+                    holder_type: client.holder_type.clone(),
+                    holder_id: client.holder_id,
                 }
                 .dispatch()
                 .await?;
 
-                Ok(true)
+                Ok(Attempt::Done(client))
             }))
             .await?;
-            if rotated {
+            if let Attempt::Done(client) = rotated {
+                *self = client;
                 return Ok(plain);
             }
             attempt += 1;
         }
     }
 
-    /// The grants given to the client.
-    fn grants(&self) -> laravel::db::Builder<crate::Grant> {
-        crate::Grant::query().filter(crate::Grant::oauth_client_id.eq(self.id))
-    }
-
-    /// Deletes the client: the grants people gave it end, with their tokens.
+    /// Deletes the client: the grants people gave it end, with their tokens. Returns whether this call deleted it:
+    /// `false` when it was gone already, such as removed by another request at the same moment.
     ///
     /// # Errors
     ///
     /// When it can't be deleted.
-    pub async fn remove(self) -> laravel::Result<()> {
+    pub async fn remove(self) -> laravel::Result<bool> {
+        let itself = Client::query().filter(Client::id.eq(self.id));
         let mut attempt = 1;
         loop {
-            let seen = self.grants().get().await?;
-            let removed = Box::pin(laravel::db::transaction(async |_| {
-                // The client's grants and their tokens first, as revoking a token locks them, then the client's row.
-                // Its grants are read again under it, as a first token request may have started one meanwhile.
-                crate::Grant::hold_all(&seen).await?;
-                Client::query().lock_for_update().find(self.id).await?;
-                let grants = self.grants().lock_for_update().get().await?;
-                if attempt < GRANT_CHANGE_ATTEMPTS && !crate::Grant::are_held(&seen, &grants) {
-                    return Ok(false);
-                }
-                for grant in grants {
-                    grant.revoke(crate::events::RevokedBecause::ClientRemoved).await?;
-                }
-                let deleted = ClientDeleted {
-                    client_id: self.client_id.clone(),
-                    name: self.name.clone(),
-                    holder_type: self.holder_type.clone(),
-                    holder_id: self.holder_id,
+            let seen = Seen::given_to(vec![self.clone()]).await?;
+            let removed = Box::pin(db::transaction(async |_| {
+                let Attempt::Done(held) = seen.hold(&itself, attempt).await? else {
+                    return Ok(Attempt::Again);
                 };
-                self.clone().delete().await?;
+                let Some(client) = held.clients.into_iter().next() else {
+                    return Ok(Attempt::Done(false));
+                };
+                for grant in held.grants {
+                    grant.revoke(RevokedBecause::ClientRemoved).await?;
+                }
+                let deleted = client.deleted();
+                client.delete().await?;
                 deleted.dispatch().await?;
 
-                Ok(true)
+                Ok(Attempt::Done(true))
             }))
             .await?;
-            if removed {
-                return Ok(());
+            if let Attempt::Done(removed) = removed {
+                return Ok(removed);
             }
             attempt += 1;
         }
@@ -346,57 +336,98 @@ impl Client {
             .filter(Client::holder_id.eq(holder.id));
         let mut attempt = 1;
         loop {
-            let seen_clients: Vec<i64> = acting.clone().get().await?.iter().map(|client| client.id).collect();
-            if seen_clients.is_empty() {
+            let clients = acting.clone().get().await?;
+            if clients.is_empty() {
                 return Ok(0);
             }
-            let seen = grants_of(&seen_clients).get().await?;
-            let removed = Box::pin(laravel::db::transaction(async |_| {
-                // Their grants and the grants' tokens first, as revoking a token locks them, then the clients' rows;
-                // the grants are read again under them, as a first token request may have started one meanwhile.
-                crate::Grant::hold_all(&seen).await?;
-                let clients = acting.clone().order_by(Client::id).lock_for_update().get().await?;
-                if clients.is_empty() {
-                    return Ok(Some(0));
+            let seen = Seen::given_to(clients).await?;
+            let removed = Box::pin(db::transaction(async |_| {
+                let Attempt::Done(held) = seen.hold(&acting, attempt).await? else {
+                    return Ok(Attempt::Again);
+                };
+                for grant in held.grants {
+                    grant.revoke(RevokedBecause::ClientRemoved).await?;
                 }
-                let ids: Vec<i64> = clients.iter().map(|client| client.id).collect();
-                let grants = grants_of(&ids)
-                    .order_by(crate::Grant::id)
-                    .lock_for_update()
-                    .get()
-                    .await?;
-                if attempt < GRANT_CHANGE_ATTEMPTS && !crate::Grant::are_held(&seen, &grants) {
-                    return Ok(None);
-                }
-                for grant in grants {
-                    grant.revoke(crate::events::RevokedBecause::ClientRemoved).await?;
-                }
+                let ids = ids_of(&held.clients);
                 let removed = Client::query().filter(Client::id.is_in(&ids)).delete().await?;
-                for client in clients {
-                    ClientDeleted {
-                        client_id: client.client_id,
-                        name: client.name,
-                        holder_type: client.holder_type,
-                        holder_id: client.holder_id,
-                    }
-                    .dispatch()
-                    .await?;
+                for client in held.clients {
+                    client.deleted().dispatch().await?;
                 }
 
-                Ok(Some(removed))
+                Ok(Attempt::Done(removed))
             }))
             .await?;
-            if let Some(removed) = removed {
+            if let Attempt::Done(removed) = removed {
                 return Ok(removed);
             }
             attempt += 1;
         }
     }
+
+    /// What is told when the client is deleted.
+    fn deleted(&self) -> ClientDeleted {
+        ClientDeleted {
+            client_id: self.client_id.clone(),
+            name: self.name.clone(),
+            holder_type: self.holder_type.clone(),
+            holder_id: self.holder_id,
+        }
+    }
 }
 
-/// The grants given to the clients `ids` names.
-fn grants_of(ids: &[i64]) -> laravel::db::Builder<crate::Grant> {
-    crate::Grant::query().filter(crate::Grant::oauth_client_id.is_in(ids))
+/// Clients and the grants given to them, read before the transaction that changes them, to know what to lock.
+struct Seen {
+    clients: Vec<Client>,
+    grants: Vec<Grant>,
+}
+
+impl Seen {
+    async fn given_to(clients: Vec<Client>) -> laravel::Result<Self> {
+        let grants = grants_of(&clients).get().await?;
+
+        Ok(Self { clients, grants })
+    }
+
+    /// Locks the clients `selected` finds now and their grants, in the order every change of a grant takes: the
+    /// clients' codes, the grants' tokens and refresh tokens, the grants, then the clients.
+    ///
+    /// Codes and grants are read again under the clients' rows, where no new ones come any more. With one that isn't
+    /// locked yet the change starts `Again`, unless this is its last `attempt`.
+    async fn hold(&self, selected: &Builder<Client>, attempt: u32) -> laravel::Result<Attempt<Self>> {
+        // A confidential client gets its tokens without a code.
+        let with_codes: Vec<i64> = self
+            .clients
+            .iter()
+            .filter(|client| client.kind != ClientKind::Confidential)
+            .map(|client| client.id)
+            .collect();
+        let codes = AuthorizationCode::hold_given_to(&with_codes).await?;
+        Grant::hold_all(&self.grants).await?;
+        let clients = selected.clone().order_by(Client::id).lock_for_update().get().await?;
+        if clients.is_empty() {
+            return Ok(Attempt::Done(Self {
+                clients,
+                grants: Vec::new(),
+            }));
+        }
+        let grants = grants_of(&clients).order_by(Grant::id).lock_for_update().get().await?;
+        if attempt < LOCK_ATTEMPTS
+            && !(Grant::are_held(&self.grants, &grants) && AuthorizationCode::are_held(&codes, &with_codes).await?)
+        {
+            return Ok(Attempt::Again);
+        }
+
+        Ok(Attempt::Done(Self { clients, grants }))
+    }
+}
+
+/// The grants given to `clients`.
+fn grants_of(clients: &[Client]) -> Builder<Grant> {
+    Grant::query().filter(Grant::oauth_client_id.is_in(ids_of(clients)))
+}
+
+fn ids_of(clients: &[Client]) -> Vec<i64> {
+    clients.iter().map(|client| client.id).collect()
 }
 
 impl PendingClient {
@@ -419,7 +450,7 @@ impl PendingClient {
             _ => (None, None),
         };
 
-        let client = Box::pin(laravel::db::transaction(async |_| {
+        let client = Box::pin(db::transaction(async |_| {
             let client = create!(Client {
                 client_id: format!("oauth_{}", random_token(24)?),
                 name: name.clone(),

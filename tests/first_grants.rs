@@ -16,8 +16,10 @@ use own_database::{OwnDatabase, beside_the_test_database, database_url_named, is
 const PREFIX: &str = "oauth_first_grants_";
 
 #[laravel::test(app = beside_the_test_database)]
+#[expect(clippy::print_stderr, reason = "a test that runs nothing on this database says so")]
 async fn the_first_agents_of_a_person_exchanged_at_once_are_both_connected(_app: Application) -> laravel::Result<()> {
     if !matches!(db::default_connection()?.driver(), Driver::MySql | Driver::MariaDb) {
+        eprintln!("skipped: only MySQL and MariaDB lock the gap where a first grant goes");
         return Ok(());
     }
     let Some(database) = OwnDatabase::make(PREFIX).await? else {

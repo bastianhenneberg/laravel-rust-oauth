@@ -2342,9 +2342,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-support"
-version = "0.1.4"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "742e571fb64c85f658b96176f1e55d8c9280d47ae94d943faada70753888cf61"
+checksum = "c869883ea0d8215fe56413bd1b85d1631655d01ddbfd7d94135623085e8073ec"
 dependencies = [
  "getrandom 0.4.4",
  "hex",
@@ -2369,9 +2369,9 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-wayfinder"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e3ac7863fd62612870f9be50fb83c98982220afaaf16bb79afcf6fd705e8eaaa"
+checksum = "431a1dbe35f9df06d7133d2418feb6d9993c395883ddcdc9163d926368ebbb4c"
 dependencies = [
  "icu_normalizer",
  "inventory",

@@ -10,6 +10,7 @@ use std::pin::Pin;
 
 use laravel::db::{self, Builder, Json};
 use laravel::http::client::reqwest;
+use laravel::lang;
 use laravel::model::{create, model, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -434,13 +435,13 @@ impl PendingClient {
     async fn register(self) -> laravel::Result<NewClient> {
         let name = self.name.trim().to_owned();
         if !is_name(&name) {
-            invalid!(name => CLIENT_NAME_INVALID);
+            invalid!(name => lang::get!(CLIENT_NAME_INVALID));
         }
         if self.kind == ClientKind::Public && self.redirect_uris.is_empty() {
-            invalid!(redirect_uris => REDIRECT_URIS_REQUIRED);
+            invalid!(redirect_uris => lang::get!(REDIRECT_URIS_REQUIRED));
         }
         if !self.redirect_uris.iter().all(|uri| is_redirect_uri(uri)) {
-            invalid!(redirect_uris => REDIRECT_URI_INVALID);
+            invalid!(redirect_uris => lang::get!(REDIRECT_URI_INVALID));
         }
         let (secret, secret_hash) = match self.kind {
             ClientKind::Confidential => {

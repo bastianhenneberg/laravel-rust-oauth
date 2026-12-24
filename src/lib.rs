@@ -69,7 +69,7 @@ pub use connections::{Connection, connections_of, disconnect};
 pub use grant::{Grant, prune};
 pub use menu::{MenuItem, menu};
 pub use messages::{
-    CLIENT_NAME_INVALID, MESSAGES, REDIRECT_URI_INVALID, REDIRECT_URIS_REQUIRED, SCOPES_REQUIRED, TOO_MANY_GRANTS,
+    CLIENT_NAME_INVALID, REDIRECT_URI_INVALID, REDIRECT_URIS_REQUIRED, SCOPES_REQUIRED, TOO_MANY_GRANTS,
 };
 pub use secret::PlainSecret;
 pub use switch::authorization_server;
@@ -210,6 +210,7 @@ impl OAuthServiceProvider {
 impl ServiceProvider for OAuthServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
+        app.translations(laravel::embed!("lang"));
         app.discover(env!("CARGO_CRATE_NAME"));
         app.instance(self.settings.clone());
         app.instance(self.holders);

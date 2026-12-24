@@ -268,33 +268,21 @@ way. The clients go by key, not one model at a time: listen to `ClientDeleted`, 
 # Translations
 
 The wording of the pages is in `vendor/oauth/i18n.ts`, English and German; override any of it under the same key in your
-shared translations. The errors of registering and consenting are English sentences. `MESSAGES` lists every one of them
-by a name with the prefix `oauth_`, such as `oauth_too_many_grants`: hand them to your translations and translate them
-under `validation.<name>`, by these names, not by their text, so a reworded message keeps its translation:
+shared translations.
 
-```rust,no_run
-# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/localization.rs"));
-# fn main() {
-# laravel::Application::configure()
-.with_localization_config(|localization| {
-    for (name, english) in laravel_rust_oauth::MESSAGES {
-        localization.add_validation_template(*name, *english);
-    }
-})
-# ;
-# }
+The package's errors of registering and consenting are English sentences and come with a German translation, which the
+framework uses while the current language is German: `APP_LOCALE=de`, or `lang::set_locale("de")` for a request. For
+another language, or your own wording, add the English text to your application's `lang/<locale>.json`; your file wins
+over the package's:
+
+```json
+{
+    "Choose at least one permission.": "Wähle mindestens eine Berechtigung."
+}
 ```
 
-In German:
-
-<!-- messages:de -->
-| Name | German |
-| --- | --- |
-| `oauth_client_name_invalid` | Wähle einen Namen mit höchstens 100 sichtbaren Zeichen. |
-| `oauth_redirect_uris_required` | Ein öffentlicher Client braucht mindestens eine Weiterleitungsadresse. |
-| `oauth_redirect_uri_invalid` | Weiterleitungsadressen müssen HTTPS-Adressen sein oder HTTP-Adressen auf 127.0.0.1, `[::1]` oder localhost, ohne Fragment und ohne Parameter wie code oder state. |
-| `oauth_scopes_required` | Wähle mindestens ein Recht. |
-| `oauth_too_many_grants` | Du hast so viele Agenten verbunden wie erlaubt. Trenne zuerst einen. |
+[`lang/de.json`](https://github.com/bastianhenneberg/laravel-rust-oauth/blob/main/lang/de.json) lists every text
+there is to translate.
 
 The errors of the token endpoint are OAuth's codes, for programs.
 

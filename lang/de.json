@@ -1,0 +1,7 @@
+{
+    "A public client needs at least one redirect URI.": "Ein öffentlicher Client braucht mindestens eine Weiterleitungsadresse.",
+    "Choose a name of at most 100 visible characters.": "Wähle einen Namen mit höchstens 100 sichtbaren Zeichen.",
+    "Choose at least one permission.": "Wähle mindestens ein Recht.",
+    "Redirect URIs must be HTTPS addresses, or HTTP addresses on 127.0.0.1, [::1] or localhost, without a fragment or parameters such as code or state.": "Weiterleitungsadressen müssen HTTPS-Adressen sein oder HTTP-Adressen auf 127.0.0.1, [::1] oder localhost, ohne Fragment und ohne Parameter wie code oder state.",
+    "You have connected as many agents as allowed. Disconnect one first.": "Du hast so viele Agenten verbunden wie erlaubt. Trenne zuerst einen."
+}

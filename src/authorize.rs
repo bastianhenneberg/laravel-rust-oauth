@@ -17,6 +17,7 @@ use laravel::http::client::reqwest::Url;
 use laravel::http::header::{CACHE_CONTROL, X_FRAME_OPTIONS};
 #[cfg(feature = "ui")]
 use laravel::inertia;
+use laravel::lang;
 use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::time::Timestamp;
@@ -273,10 +274,10 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
         .filter(|scope| kept.contains(&scope.name()))
         .collect();
     if scopes.is_empty() {
-        invalid!(scopes => SCOPES_REQUIRED);
+        invalid!(scopes => lang::get!(SCOPES_REQUIRED));
     }
     if Grant::count_lasting(&person.holder, person.tokens_valid_since).await? >= settings.max_grants_per_holder {
-        invalid!(scopes => TOO_MANY_GRANTS);
+        invalid!(scopes => lang::get!(TOO_MANY_GRANTS));
     }
     // The session's copy of the request is read before either of two approvals sent at once writes it back, so the
     // cache decides which one answers it: the other gets no second code.

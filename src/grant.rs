@@ -364,10 +364,10 @@ async fn client_credentials_once(
     .await
 }
 
-/// The answer a token request's `attempt` came to, or `None` when it starts again. One the database ended for a conflict
-/// starts again as well, as an exchange does: on MySQL and MariaDB a deletion that finds a token through its holder
-/// and a request that locked it by its key can each hold half of the same row. After [`CONFLICT_ATTEMPTS`] conflicts
-/// the client hears `temporarily_unavailable`.
+/// The answer a token request's `attempt` came to, or `None` when it starts again. One the database ended for a
+/// conflict starts again as well, as an exchange does: on MySQL and MariaDB a deletion that finds a token through its
+/// holder and a request that locked it by its key can each hold half of the same row. After [`CONFLICT_ATTEMPTS`]
+/// conflicts the client hears `temporarily_unavailable`.
 fn answered(
     attempt: laravel::Result<Attempt<Result<Tokens, OAuthError>>>,
     conflicts: &mut u32,

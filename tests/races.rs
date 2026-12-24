@@ -982,7 +982,7 @@ async fn a_person_deleted_after_a_later_exchange_takes_the_new_grant_along(_app:
 async fn a_new_code_waits_for_a_grant_that_ends_without_holding_what_its_end_takes(
     _app: Application,
 ) -> laravel::Result<()> {
-    on_own_database("oauth_races_new_code_", async |app| {
+    on_own_database("oauth_races_new_code_waits_", async |app| {
         let (ada, _connected, _refresh_token) = a_person_with_an_agent(app).await?;
 
         a_new_code_waits_for_the_end_of_the_grant_of(app, &ada).await

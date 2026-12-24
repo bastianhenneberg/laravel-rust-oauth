@@ -267,10 +267,7 @@ async fn end_grant_of_a_used_code(gave: Option<i64>) -> laravel::Result<()> {
     let Some(grant) = Grant::query().find(gave).await? else {
         return Ok(());
     };
-    Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
-        grant.clone().revoke(RevokedBecause::CodeReused).await
-    }))
-    .await?;
+    grant.revoke(RevokedBecause::CodeReused).await?;
 
     Ok(())
 }
@@ -753,14 +750,18 @@ impl Grant {
     /// [`GrantRevoked`] in the same transaction. Returns whether this call ended it: `false` when it had ended already,
     /// such as by another request at the same moment.
     ///
+    /// Tried up to three times when the database ends it for a conflict with another change at the same time, and only
+    /// once inside a transaction of yours, which is yours to repeat. At each attempt the listeners that act in the
+    /// transaction run again, see [`events`](crate::events).
+    ///
     /// # Errors
     ///
     /// When it can't be deleted, or a listener of the event in the transaction fails.
     pub async fn revoke(self, reason: RevokedBecause) -> laravel::Result<bool> {
-        Box::pin(db::transaction(async |_| {
+        Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
             // Its access token may have changed hands since the grant was loaded: the one it holds now is the one to
             // end.
-            let Some(Held { grant: current, .. }) = Grant::hold(self).await? else {
+            let Some(Held { grant: current, .. }) = Grant::hold(self.clone()).await? else {
                 return Ok(false);
             };
             let client = Client::query().find(current.oauth_client_id).await?;

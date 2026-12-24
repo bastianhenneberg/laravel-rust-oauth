@@ -231,11 +231,12 @@ types; their names begin with `Oauth`.
 # Events
 
 `ClientRegistered`, `ClientSecretRotated`, `ClientDeleted`, `AccessGranted` and `GrantRevoked` with the reason,
-dispatched inside the transaction that makes the change. None carries a secret, a code or a token. An exchange, a
-token request or a refresh the database ends for a deadlock starts again: a listener that acts in the transaction then
-runs once more, and what it wrote there is undone with the attempt before. What it did outside the database, such as
-a mail sent or a request to another service, isn't undone: do such things in a listener without `at_dispatch`, which
-runs after the commit.
+dispatched inside the transaction that makes the change. None carries a secret, a code or a token. An exchange, a token
+request, a refresh or the end of a grant (`Grant::revoke`, `disconnect` and the page) starts again when the database
+ends it for a conflict, such as a deadlock: a listener that acts in the transaction, of `TokensRevoked` too, then runs
+once more, and what it wrote there is undone with the attempt before. What it did outside the database, such as a mail
+sent or a request to another service, isn't undone: do such things in a listener without `at_dispatch`, which runs after
+the commit.
 
 # A new password
 
@@ -322,10 +323,13 @@ to do.
   without holding the code. Removing clients or giving one a new secret starts again when a token request replaced a
   grant's token while it waited, as that token would be locked after the grant. On MySQL and MariaDB a deletion that
   locks a token through its holder can still meet a request that locked it by its key; the database ends one of them. A
-  token request starts again by itself; the transaction in which your application deletes a holder is yours to repeat:
-  `db::transaction_with_attempts(3, …)`. Deleting a person takes their tokens before their unused codes, removing a
-  client the other way round: when the person has an unused code for that very client, the two can deadlock, on
-  PostgreSQL too, and the database ends one of them. Call `Client::remove` again when it fails so.
+  grant that ends looks for its token first; where cleaning up took it and it was the newest of all, they lock the end
+  of the table instead, where an exchange stores its own token, and end one of the two as well. A token request and the
+  end of a grant start again by themselves, up to three times in all; a transaction of yours around `Grant::revoke` and
+  the one in which your application deletes a holder are yours to repeat: `db::transaction_with_attempts(3, …)`.
+  Deleting a person takes their tokens before their unused codes, removing a client the other way round: when the person
+  has an unused code for that very client, the two can deadlock, on PostgreSQL too, and the database ends one of them.
+  Call `Client::remove` again when it fails so.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole
   after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person
   starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several

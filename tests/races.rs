@@ -1008,6 +1008,35 @@ async fn a_new_code_waits_for_the_end_of_a_grant_without_an_access_token(_app: A
     .await
 }
 
+/// The newest token of all was cleaned up, so MySQL and MariaDB lock the end of the table where the grant's end looks
+/// for it. The exchange holds the grant and stores its token right there: the database ends one of the two.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_grant_that_ends_while_a_new_code_is_exchanged_ends_at_another_attempt(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_races_end_again_", async |app| {
+        let (ada, connected, _refresh_token) = a_person_with_an_agent(app).await?;
+        let grant = Grant::query().first_or_fail().await?;
+        run("DELETE FROM api_tokens").await?;
+        let next = agent().await?;
+        let code = consent(app, &ada, &next, "notes", &["notes"]).await;
+
+        let (exchanged, disconnected) = Box::pin(race_at(
+            Gate::Issuing,
+            exchange(app, &next, &code),
+            laravel_rust_oauth::disconnect(&ada, grant.id),
+        ))
+        .await?;
+
+        exchanged.assert_ok();
+        assert!(disconnected?);
+        assert_eq!(grants_of(&connected).await?, 0);
+        assert_eq!(grants_of(&next).await?, 1);
+        Ok(())
+    })
+    .await
+}
+
 /// Locks `person`'s only grant as its end does, by keys: its access token, its refresh tokens, then its row. Its end
 /// then deletes them, which takes their entries in the holder's index too: the exchange of the person's next code,
 /// which waits meanwhile, must not hold one of those. On PostgreSQL the exchange waits for none of it.

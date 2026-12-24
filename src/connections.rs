@@ -105,6 +105,8 @@ pub async fn connections_of<H: HasApiTokens>(holder: &H) -> laravel::Result<Vec<
 /// Ends the grant `id` of `holder` with its tokens, as the page's button does; `false` when `holder` has no grant
 /// with that key, or it ended at the same moment another way.
 ///
+/// Tried again when the database ends it for a conflict, as [`Grant::revoke`] is.
+///
 /// # Errors
 ///
 /// When the grant can't be read or ended, or `holder` has no stored key.

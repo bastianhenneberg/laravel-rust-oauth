@@ -4,6 +4,72 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.11.0 – 2026-12-24
+
+Removing a client no longer deadlocks with an agent that connects at the same moment, and the package's messages come
+with their German translation.
+
+### Upgrading
+
+Raise this dependency to `0.11` together with `laravel-rust-api-tokens` 0.9 (see its CHANGELOG), and
+`laravel-rust-mcp-access` to 0.13 if you use it. With `ui`, run `laravel oauth:ui`, then `laravel wayfinder:generate`,
+as after every update.
+
+An application that collects the menu entries of several of this author's packages in one list raises them in the same
+step: `MenuItem` is one type only where they use the same `laravel-rust-support`, here 0.2.
+
+1. `Grant::revoke` and `Client::remove` return `laravel::Result<bool>`: `false` when the grant or client was gone
+   already. A function that ended in one of them and returned `laravel::Result<()>` ends in `grant.revoke(..).await?;
+   Ok(())`.
+2. `rotate_secret` answers `404` for a client removed meanwhile, where it gave a secret that opened nothing.
+3. `MESSAGES` is gone. Delete the translations under `validation.oauth_…` and the call that added the list to your
+   localization: German comes with the package. For another language or your own wording, add the English text to your
+   `lang/<locale>.json`, which wins over the package's.
+4. Removing a public client, or one with a metadata document, costs two more queries, three with an unused code.
+   Deleting a holder costs three more, and on MySQL and MariaDB exchanging a code one more, up to four for a person who
+   connected an agent before. An application that counts its queries in a test raises its numbers by as much.
+
+### Added
+
+- The German translation of every message, `lang/de.json`, looked up by the framework.
+
+### Changed
+
+- `MenuItem` and `PlainSecret` are from `laravel-rust-support` 0.2, as in this author's other packages from now on.
+- `Grant::revoke` and `Client::remove` say whether they did it. Removing a client that is gone tells nobody of it a
+  second time.
+- Requests without a client are counted by the framework's `request.ip_network()`, the same networks as before.
+- `Grant::revoke` and `disconnect` try up to three times when the database ends them for a conflict, such as a deadlock;
+  inside a transaction of yours once. A listener of `GrantRevoked` or `TokensRevoked` with `at_dispatch` then runs once
+  more, and what it wrote in the attempt before is undone. What it does outside the database isn't: do that in a
+  listener without `at_dispatch`.
+
+### Fixed
+
+- `Client::remove`, `rotate_secret` and `remove_acting_for_holder` could deadlock with the exchange of a code of the
+  same client, and answer `500`. An exchange locks its code first and the client's row last; removing the client locked
+  the row first and took the codes along. They lock the client's unused codes before everything else now, and start
+  again when a code came meanwhile. The unused codes of a deleted holder go before their grants for the same reason.
+- Disconnecting an agent could deadlock with its used code sent again, and answer `500` on PostgreSQL. The grant of a
+  used code ends without the code's lock now.
+- On MySQL and MariaDB, disconnecting an agent or revoking its token could deadlock with the exchange of a new code of
+  the same person, and answer `500`. The exchange locks the person's grants in the order of every other change now. One
+  case is left where the database still ends one of the two: the grant's token was cleaned up and was the newest of all.
+  Both start again then.
+- On MySQL, deleting a holder could leave a grant behind that was given after the application's transaction began. It
+  opened nothing, as its tokens were gone.
+- The pages find an application's own wording, and the labels of its scopes that are keys of a translation, with
+  `laravel-rust-localization` 0.9 too, which shares every text by its whole key instead of by groups. Earlier versions
+  work as before.
+
+### Removed
+
+- `MESSAGES`, the names to translate the messages under.
+
+### Documentation
+
+- The guide says that the transaction in which an application deletes a holder is the application's to try again.
+
 ## 0.10.0 – 2026-12-23
 
 The package runs on `laravel-rust` 0.5, with `laravel-rust-api-tokens` 0.8 and, for its pages,

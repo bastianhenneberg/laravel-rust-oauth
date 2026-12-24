@@ -3,8 +3,8 @@
 - Rust 1.99 or newer
 - `laravel-rust` 0.5 with a database driver and the `features` table (`laravel::feature::table!()`); the tests run on
   PostgreSQL, MySQL 8.4, MariaDB 11.8 and SQLite
-- `laravel-rust-api-tokens` 0.8, whose provider you register too: the package issues its tokens
-- For an MCP endpoint, `laravel-rust-mcp-access` 0.12: its endpoint is the resource, its areas are the scopes
+- `laravel-rust-api-tokens` 0.9, whose provider you register too: the package issues its tokens
+- For an MCP endpoint, `laravel-rust-mcp-access` 0.13: its endpoint is the resource, its areas are the scopes
 - `APP_URL` set to the address agents reach the application at, without a path: the issuer and the resource are under
   it, and the metadata are at `/.well-known/oauth-authorization-server` of its host, unless a request names a host you
   [trust](#several-hosts)

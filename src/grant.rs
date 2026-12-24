@@ -167,26 +167,27 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             .first()
             .await?
         else {
-            return Ok(Err(OAuthError::InvalidGrant));
+            return Ok(Err(OAuthError::InvalidGrant.into()));
         };
         if code.used_at.is_some() {
-            // Its grant ends below, without this lock.
-            return Ok(Err(OAuthError::InvalidGrant));
+            return Ok(Err(NotExchanged::UsedBefore {
+                gave: code.oauth_grant_id,
+            }));
         }
         if !code.expires_at.is_future() || asked.redirect_uri != Some(code.redirect_uri.as_str()) {
-            return Ok(Err(OAuthError::InvalidGrant));
+            return Ok(Err(OAuthError::InvalidGrant.into()));
         }
         if !asked
             .verifier
             .is_some_and(|verifier| pkce::verifies(verifier, &code.code_challenge))
         {
-            return Ok(Err(OAuthError::InvalidGrant));
+            return Ok(Err(OAuthError::InvalidGrant.into()));
         }
         if asked
             .resource
             .is_some_and(|resource| !is_resource(resource, &code.resource))
         {
-            return Ok(Err(OAuthError::InvalidTarget));
+            return Ok(Err(OAuthError::InvalidTarget.into()));
         }
 
         let holder = Holder {
@@ -197,7 +198,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
         // was exchanged.
         let valid_since = (holders.people_valid_since)(holder.clone()).await?;
         if Grant::count_lasting_locked(&holder, valid_since).await? >= settings.max_grants_per_holder {
-            return Ok(Err(OAuthError::InvalidGrant));
+            return Ok(Err(OAuthError::InvalidGrant.into()));
         }
         let scopes = scope::from_names(&code.scopes.0, &settings);
         let given_at = code.created_at;
@@ -212,7 +213,7 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
         )
         .await?
         else {
-            return Ok(Err(OAuthError::InvalidGrant));
+            return Ok(Err(OAuthError::InvalidGrant.into()));
         };
         update!(code {
             used_at: Some(laravel::now().timestamp()),
@@ -224,33 +225,46 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     }))
     .await;
 
-    let exchanged = match exchanged {
-        Ok(Err(refused)) => end_grant_of_a_used_code(client, asked.code)
+    let answer = match exchanged {
+        Ok(Ok(tokens)) => Ok(Ok(tokens)),
+        Ok(Err(NotExchanged::Refused(refused))) => Ok(Err(refused)),
+        Ok(Err(NotExchanged::UsedBefore { gave })) => end_grant_of_a_used_code(gave)
             .await
-            .map(|()| Err(refused)),
-        exchanged => exchanged,
+            .map(|()| Err(OAuthError::InvalidGrant)),
+        Err(error) => Err(error),
     };
 
-    match exchanged {
+    match answer {
         Err(error) if is_a_conflict(&error) => Ok(Err(OAuthError::TemporarilyUnavailable)),
-        exchanged => exchanged,
+        answer => answer,
     }
 }
 
-/// Ends the grant `code` was exchanged for, as it came again; nothing for a code that wasn't used.
+/// Why a code gave no tokens.
+enum NotExchanged {
+    Refused(OAuthError),
+    /// The code was used before, for the grant `gave` names while it lasts.
+    UsedBefore {
+        gave: Option<i64>,
+    },
+}
+
+impl From<OAuthError> for NotExchanged {
+    fn from(refused: OAuthError) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+/// Ends the grant a used code `gave`, as the code came again.
 ///
 /// Without the code's lock: a grant that ends locks its token first and its code last, as deleting it clears the code's
-/// reference to it. A used code stays used, so nothing changes in between.
-async fn end_grant_of_a_used_code(client: &Client, code: &str) -> laravel::Result<()> {
-    let used = AuthorizationCode::query()
-        .filter(AuthorizationCode::code_hash.eq(SecretHash::of(code)))
-        .filter(AuthorizationCode::oauth_client_id.eq(client.id))
-        .first()
-        .await?;
-    let Some(given) = used.and_then(|code| code.oauth_grant_id) else {
+/// reference to it. Only for a code found used under that lock: one refused for another reason may be exchanged rightly
+/// since.
+async fn end_grant_of_a_used_code(gave: Option<i64>) -> laravel::Result<()> {
+    let Some(gave) = gave else {
         return Ok(());
     };
-    let Some(grant) = Grant::query().find(given).await? else {
+    let Some(grant) = Grant::query().find(gave).await? else {
         return Ok(());
     };
     Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {

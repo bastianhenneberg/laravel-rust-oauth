@@ -9,7 +9,7 @@ mod own_database;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use common::{RESOURCE, ServiceAccount, User, agent, consent, exchange, token};
+use common::{REDIRECT_URI, RESOURCE, ServiceAccount, User, agent, consent, exchange, token};
 use laravel::db::{self, AssertSqlSafe, Driver};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -380,11 +380,20 @@ async fn on_own_database(
     prefix: &str,
     race: impl AsyncFnOnce(&Application) -> laravel::Result<()>,
 ) -> laravel::Result<()> {
+    on_own_database_as(prefix, OwnDatabase::application, race).await
+}
+
+/// [`on_own_database`] with the application `create` makes of the database.
+async fn on_own_database_as(
+    prefix: &str,
+    create: impl FnOnce(&OwnDatabase) -> Application,
+    race: impl AsyncFnOnce(&Application) -> laravel::Result<()>,
+) -> laravel::Result<()> {
     let Some(database) = OwnDatabase::make(prefix).await? else {
         return Ok(());
     };
 
-    let app = database.application();
+    let app = create(&database);
     let raced = Box::pin(app.scope(async || {
         app.command("migrate --force").await.assert_successful();
         Box::pin(race(&app)).await
@@ -1049,4 +1058,45 @@ async fn a_new_code_waits_for_the_end_of_the_grant_of(app: &Application, person:
     exchanged?.assert_ok();
     assert_eq!(grants_of(&next).await?, 1);
     Ok(())
+}
+
+/// The application with a single connection, which its requests take in turns.
+fn on_one_connection(database: &OwnDatabase) -> Application {
+    database.application_with(|application| application.with_env("DB_MAX_CONNECTIONS", "1"))
+}
+
+/// The two requests share one connection, which each gives back between its queries and the other then takes: the right
+/// exchange runs whole as soon as the wrong one's transaction ended, before that request does anything else.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_code_exchanged_right_after_a_wrong_verifier_keeps_its_grant(_app: Application) -> laravel::Result<()> {
+    on_own_database_as("oauth_races_wrong_first_", on_one_connection, async |app| {
+        let ada = User::named("Ada").await?;
+        let agent = agent().await?;
+        let code = consent(app, &ada, &agent, "notes", &["notes"]).await;
+
+        let held = db::transaction(async |_| {
+            laravel::task::sleep(200.milliseconds()).await;
+            Ok(())
+        });
+        let wrong = async {
+            let form = [
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", "a-verifier-of-somebody-else-that-is-long-enough"),
+                ("client_id", &agent.client_id),
+                ("resource", RESOURCE),
+            ];
+            token(app, &form).await
+        };
+        let right = exchange(app, &agent, &code);
+        let (held, wrong, right) = Box::pin(async { laravel::task::join!(held, wrong, right) }).await;
+        held?;
+
+        assert_eq!(wrong.status(), 400, "{}", wrong.text());
+        right.assert_ok();
+        assert_eq!(grants_of(&agent).await?, 1);
+        Ok(())
+    })
+    .await
 }

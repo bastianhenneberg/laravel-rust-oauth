@@ -5,6 +5,7 @@
 //! for the test and the process, so that runs on the same server at once don't share it.
 
 use laravel::db::{self, AssertSqlSafe, Driver};
+use laravel::foundation::ApplicationBuilder;
 use laravel::testing::prelude::*;
 
 use crate::common;
@@ -39,11 +40,17 @@ impl OwnDatabase {
     /// the memory of this run: a database keeps what it stores, and the requests of runs one after another would add
     /// up from one address.
     pub fn application(&self) -> Application {
+        self.application_with(|application| application)
+    }
+
+    /// [`application`](Self::application), changed by `change`.
+    pub fn application_with(&self, change: impl FnOnce(ApplicationBuilder) -> ApplicationBuilder) -> Application {
         let url = std::env::var("DATABASE_URL").unwrap_or_default();
-        common::on_its_own_connections(common::provider())
+        let application = common::on_its_own_connections(common::provider())
             .with_env("DATABASE_URL", database_url_named(&url, &self.name))
-            .with_env("CACHE_STORE", "memory")
-            .create()
+            .with_env("CACHE_STORE", "memory");
+
+        change(application).create()
     }
 
     pub async fn drop(self) -> laravel::Result<()> {

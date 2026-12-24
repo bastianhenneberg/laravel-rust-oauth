@@ -2,7 +2,7 @@ import { usePage } from '@inertiajs/react';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { useTranslation } from '../vendor/oauth/i18n';
+import { messages, useTranslation } from '../vendor/oauth/i18n';
 
 function translationIn(locale: string, translations = {}) {
     vi.mocked(usePage).mockReturnValue({ props: { locale, translations } } as unknown as ReturnType<typeof usePage>);
@@ -38,5 +38,18 @@ describe('the translation', () => {
         const { t } = translationIn('en', { oauth: { connections: { limit: 'Up to :count agents, :constructor' } } });
 
         expect(t('oauth.connections.limit', { count: 3 })).toBe('Up to 3 agents, :constructor');
+    });
+
+    it.each([
+        ['by its whole key', { 'oauth.authorize.title': 'Our wording', 'app.manage': 'Manage users' }],
+        ['by groups', { oauth: { authorize: { title: 'Our wording' } }, app: { manage: 'Manage users' } }],
+    ])('prefers the texts of the application, shared %s', (_, translations) => {
+        const { t, label } = translationIn('en', translations);
+
+        expect(t('oauth.authorize.title')).toBe('Our wording');
+        expect(label('app.manage')).toBe('Manage users');
+        // What the application has no text for stays the package's, and a label that is no key stays itself.
+        expect(t('oauth.authorize.description')).toBe(messages.en['oauth.authorize.description']);
+        expect(label('app.missing')).toBe('app.missing');
     });
 });

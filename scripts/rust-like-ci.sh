@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Runs the steps of CI's Rust, Core alone and database jobs with the Rust they use, .github/rust-version, in the
-# official rust image, against a Postgres 18, a MySQL 8.4 and a MariaDB 11.8 of their own as CI's services, and SQLite.
-# The local toolchain may be another one, and a newer clippy finds what an older one doesn't. `scripts/rust-like-ci.sh
-# 1.101.0` tries another version, as before raising .github/rust-version. Run it on a clean checkout: `cargo package`
-# refuses uncommitted changes.
+# Runs the steps of CI's Rust, Core alone and database jobs with the Rust they use, .github/rust-version, in Docker,
+# against a Postgres 18, a MySQL 8.4 and a MariaDB 11.8 of their own as CI's services, and SQLite. The local toolchain
+# may be another one, and a newer clippy finds what an older one doesn't. `scripts/rust-like-ci.sh 1.102.0` tries
+# another version, as before raising .github/rust-version. Run it on a clean checkout: `cargo package` refuses
+# uncommitted changes. The Rust comes from rustup on the image rust:1, and the image with it is kept: Docker Hub may get
+# the image of a release only days after it.
 #
 # Downloads and builds are kept in ~/.cache/laravel-rust-oauth-ci/<version>, owned by you; delete the folder to free
 # the space. The databases and their network are removed at the end.
@@ -16,8 +17,8 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/laravel-rust-oauth-ci/$version"
 run="laravel-rust-oauth-ci-$$"
 mkdir -p "$cache/cargo" "$cache/target"
 
-printf 'FROM rust:%s\nRUN rustup component add rustfmt clippy\n' "$version" |
-    docker build -q -t "$image" - >/dev/null
+printf 'FROM rust:1\nRUN rustup toolchain install %s --profile minimal -c rustfmt,clippy && rustup default %s\n' \
+    "$version" "$version" | docker build -q -t "$image" - >/dev/null
 
 cleanup() {
     docker rm -fv "$run-postgres" "$run-mysql" "$run-mariadb" >/dev/null 2>&1 || true

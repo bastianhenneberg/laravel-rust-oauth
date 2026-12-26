@@ -47,10 +47,13 @@ describe.each(['de', 'en'])('connected agents (%s)', (locale) => {
         expect(screen.getByText('Claude Code')).toBeTruthy();
         expect(screen.getByText('claude.ai')).toBeTruthy();
         // In the column of its own, and under the agent's name where a narrow screen hides that column.
-        expect(screen.getByRole('columnheader', { name: t('connections.scopes') })).toBeTruthy();
+        expect(screen.getByRole('columnheader', { name: t('connections.scopes') }).dataset.showFrom).toBe('md');
         for (const scope of ['Notizen', 'legacy']) {
             const shown = screen.getAllByText(scope);
             expect(shown.length).toBe(2);
+            // A long label takes a second line instead of being cut off.
+            expect(shown.every((badge) => badge.classList.contains('h-auto'))).toBe(true);
+            expect(shown.every((badge) => badge.classList.contains('whitespace-normal'))).toBe(true);
             expect(shown.filter((badge) => badge.closest('.md\\:hidden')).length).toBe(1);
         }
         const narrow = screen.getAllByText('Notizen').map((badge) => badge.closest('.md\\:hidden'));

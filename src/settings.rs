@@ -107,9 +107,11 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    use laravel_rust_api_tokens::text;
+
     use super::*;
 
-    const NOTES: Ability = Ability::new("notes", "Notes");
+    const NOTES: Ability = Ability::new("notes", text!("Notes"));
 
     fn settings() -> Settings {
         Settings {
@@ -127,7 +129,7 @@ mod tests {
     fn nonsense_stops_the_boot() {
         let without_scopes = Settings::new(str::to_owned);
         let twice = Settings {
-            scopes: vec![NOTES, Ability::new("notes", "Notizen")],
+            scopes: vec![NOTES, Ability::new("notes", text!("Notizen"))],
             ..settings()
         };
         let forever = Settings {

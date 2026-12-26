@@ -41,15 +41,15 @@ describe('the translation', () => {
     });
 
     it.each([
-        ['by its whole key', { 'oauth.authorize.title': 'Our wording', 'app.manage': 'Manage users' }],
-        ['by groups', { oauth: { authorize: { title: 'Our wording' } }, app: { manage: 'Manage users' } }],
+        ['by its whole key', { 'oauth.authorize.title': 'Our wording', 'Manage users': 'Manage the users' }],
+        ['by groups', { oauth: { authorize: { title: 'Our wording' } }, 'Manage users': 'Manage the users' }],
     ])('prefers the texts of the application, shared %s', (_, translations) => {
         const { t, label } = translationIn('en', translations);
 
         expect(t('oauth.authorize.title')).toBe('Our wording');
-        expect(label('app.manage')).toBe('Manage users');
-        // What the application has no text for stays the package's, and a label that is no key stays itself.
+        expect(label('Manage users')).toBe('Manage the users');
+        // What the application has no text for stays the package's, and a label without a translation its English.
         expect(t('oauth.authorize.description')).toBe(messages.en['oauth.authorize.description']);
-        expect(label('app.missing')).toBe('app.missing');
+        expect(label('Keep notes')).toBe('Keep notes');
     });
 });

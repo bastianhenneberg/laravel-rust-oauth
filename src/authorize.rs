@@ -22,6 +22,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
+use laravel_rust_api_tokens::Text;
 use laravel_rust_support::random_token;
 use serde::{Deserialize, Serialize};
 
@@ -465,8 +466,9 @@ struct ShownClient {
 struct OfferedScope {
     /// The scope as a client asks for it, such as `profile`.
     name: &'static str,
-    /// What people read, such as "Read notes", or the key of its translation.
-    label: &'static str,
+    /// What people read, in English, such as "Read notes": the page translates it.
+    #[cfg_attr(feature = "typescript", ts(type = "string"))]
+    label: Text,
     /// Ticked when the page opens: asked for, the person may give it, and the application ticks it for new tokens.
     checked: bool,
     /// Whether the person may give it at all.

@@ -34,8 +34,8 @@ Das ist ein Community-Paket. Laravel stellt es nicht her, pflegt es nicht und be
 ## Schnellstart
 
 Laravel for Rust 0.5 · Rust 1.99. Du brauchst einen Datenbanktreiber und die Tabelle `features` des Frameworks
-(`laravel::feature::table!()`), die eine neue Anwendung nicht hat, `laravel-rust-api-tokens` 0.9,
-`laravel-rust-mcp-access` 0.13 für den Endpunkt, mit dem sich Agenten verbinden, und `APP_URL` auf die Adresse, unter
+(`laravel::feature::table!()`), die eine neue Anwendung nicht hat, `laravel-rust-api-tokens` 0.10,
+`laravel-rust-mcp-access` 0.15 für den Endpunkt, mit dem sich Agenten verbinden, und `APP_URL` auf die Adresse, unter
 der Agenten sie erreichen; für die Seiten (`ui`) Inertia mit React, `laravel-rust-wayfinder` 0.5 mit seinem Provider,
 die shadcn/ui-Komponenten, die `laravel oauth:ui` nennt, und eine eigene `DataTable`-Komponente, die die Seiten über
 `<OAuthUi DataTable={…}>` bekommen.

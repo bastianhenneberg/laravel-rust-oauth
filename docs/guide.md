@@ -3,8 +3,8 @@
 - Rust 1.99 or newer
 - `laravel-rust` 0.5 with a database driver and the `features` table (`laravel::feature::table!()`); the tests run on
   PostgreSQL, MySQL 8.4, MariaDB 11.8 and SQLite
-- `laravel-rust-api-tokens` 0.9, whose provider you register too: the package issues its tokens
-- For an MCP endpoint, `laravel-rust-mcp-access` 0.13: its endpoint is the resource, its areas are the scopes
+- `laravel-rust-api-tokens` 0.10, whose provider you register too: the package issues its tokens
+- For an MCP endpoint, `laravel-rust-mcp-access` 0.15: its endpoint is the resource, its areas are the scopes
 - `APP_URL` set to the address agents reach the application at, without a path: the issuer and the resource are under
   it, and the metadata are at `/.well-known/oauth-authorization-server` of its host, unless a request names a host you
   [trust](#several-hosts)
@@ -173,7 +173,7 @@ With laravel-rust-mcp-access, two things make the consent page offer what the to
 
 - Answer `may_grant` with `laravel_rust_mcp_access::may_grant`, which gives an area only to who reaches it: mcp-access
   asks both, this package only `may_grant`.
-- Share the translation of `mcp-access.tokens.write` with your pages, the label of the `mcp:write` scope.
+- Share the translation of "Change things through MCP" with your pages, the label of the `mcp:write` scope.
 
 # 6. Switch it on
 

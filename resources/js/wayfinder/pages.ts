@@ -85,7 +85,7 @@ export type OauthOfferedScope = {
  */
 name: string, 
 /**
- * What people read, such as "Read notes", or the key of its translation.
+ * What people read, in English, such as "Read notes": the page translates it.
  */
 label: string, 
 /**
@@ -98,7 +98,7 @@ checked: boolean,
 available: boolean, };
 
 /**
- * A scope of a connection, with the key of its label, as the provider's scopes name it.
+ * A scope of a connection, with its label, as the provider's scopes name it.
  */
 export type OauthScope = { 
 /**
@@ -106,7 +106,7 @@ export type OauthScope = {
  */
 name: string, 
 /**
- * The translation key of its label; none for a scope the application no longer offers.
+ * Its label in English, which the page translates; none for a scope the application no longer offers.
  */
 label: string | null, };
 

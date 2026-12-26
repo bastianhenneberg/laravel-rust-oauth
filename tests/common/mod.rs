@@ -16,16 +16,16 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 #[cfg(feature = "ui")]
 use laravel::view::Html;
-use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER};
+use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER, text};
 use laravel_rust_oauth::{Client, OAuthServiceProvider};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 laravel::db::migrations!(fn migrations = "tests/migrations");
 
-pub const NOTES: Ability = Ability::new("notes", "Notes").preselected();
-pub const ADMIN: Ability = Ability::new("admin", "Administration");
-pub const WRITE: Ability = Ability::new("mcp:write", "Change things");
+pub const NOTES: Ability = Ability::new("notes", text!("Notes")).preselected();
+pub const ADMIN: Ability = Ability::new("admin", text!("Administration"));
+pub const WRITE: Ability = Ability::new("mcp:write", text!("Change things"));
 
 /// The one resource tokens are issued for, as the MCP endpoint is.
 pub const RESOURCE: &str = "http://localhost/mcp";

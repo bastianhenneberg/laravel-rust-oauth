@@ -4,6 +4,35 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.12.0 – 2026-12-26
+
+The scopes are the abilities of `laravel-rust-api-tokens` 0.10, whose label is a `Text`, which only `text!("…")`
+makes: the pages get it in English and say it in the reader's language.
+
+### Upgrading
+
+Raise this dependency to `0.12` together with `laravel-rust-api-tokens` 0.10 (see its CHANGELOG), and
+`laravel-rust-mcp-access` to 0.15 if you use it. With `ui`, run `laravel oauth:ui`, then `laravel wayfinder:generate`,
+as after every update.
+
+The scopes are the abilities you declare with `laravel-rust-api-tokens`, so their labels change there:
+
+```rust,ignore
+// Before
+pub const NOTES: Ability = Ability::new("notes", "areas.notes");
+
+// After
+pub const NOTES: Ability = Ability::new("notes", text!("Notes"));
+```
+
+A label that was a key of a translation becomes its English text; share the translation under that text with your
+pages. The consent page and the page of connected agents translate it as before.
+
+### Changed
+
+- The `label` of each of a `Connection`'s `scopes` is an `Option<Text>`, the scope's label in English, where it was a
+  `&'static str`; the pages get the same string as before. In Rust, `label.english()` is that string.
+
 ## 0.11.0 – 2026-12-24
 
 Removing a client no longer deadlocks with an agent that connects at the same moment, and the package's messages come

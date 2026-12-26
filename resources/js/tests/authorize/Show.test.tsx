@@ -16,7 +16,7 @@ const consent = {
     redirect_host: 'localhost',
     redirects_to_this_device: true,
     scopes: [
-        { name: 'notes', label: 'areas.notes', checked: true, available: true },
+        { name: 'notes', label: 'Notes', checked: true, available: true },
         { name: 'mcp:write', label: 'Change things', checked: false, available: true },
         { name: 'admin', label: 'Administration', checked: false, available: false },
     ],
@@ -34,7 +34,7 @@ describe.each(['de', 'en'])('consent page (%s)', (locale) => {
     function renderPage(shown: typeof consent = consent) {
         vi.mocked(usePage).mockReturnValue({
             url: '/oauth/authorize',
-            props: { locale, name: 'Acme', errors: {}, translations: { areas: { notes: 'Notizen' } } },
+            props: { locale, name: 'Acme', errors: {}, translations: { Notes: 'Notizen' } },
             flash: {},
         } as unknown as ReturnType<typeof usePage>);
         render(<Show consent={shown} />, { wrapper: Ui });

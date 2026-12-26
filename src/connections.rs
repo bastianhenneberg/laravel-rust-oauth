@@ -19,7 +19,7 @@ use laravel::http::NoContent;
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel_rust_api_tokens::{HasApiTokens, stored_holder_id};
+use laravel_rust_api_tokens::{HasApiTokens, Text, stored_holder_id};
 use serde::Serialize;
 
 use crate::client::{Client, ClientKind};
@@ -60,15 +60,16 @@ pub struct Connection {
     pub expires_at: Timestamp,
 }
 
-/// A scope of a connection, with the key of its label, as the provider's scopes name it.
+/// A scope of a connection, with its label, as the provider's scopes name it.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(rename = "OauthScope"))]
 #[non_exhaustive]
 pub struct Scope {
     /// The scope as a client asks for it, such as `profile`.
     pub name: String,
-    /// The translation key of its label; none for a scope the application no longer offers.
-    pub label: Option<&'static str>,
+    /// Its label in English, which the page translates; none for a scope the application no longer offers.
+    #[cfg_attr(feature = "typescript", ts(type = "string | null"))]
+    pub label: Option<Text>,
 }
 
 /// A connection as the page lists it, with where to end it.

@@ -45,11 +45,13 @@ pub(crate) fn from_names(names: &[String], settings: &Settings) -> Vec<Ability> 
 
 #[cfg(test)]
 mod tests {
+    use laravel_rust_api_tokens::text;
+
     use super::*;
 
-    const NOTES: Ability = Ability::new("notes", "Notes");
-    const ADMIN: Ability = Ability::new("admin", "Administration");
-    const WRITE: Ability = Ability::new("mcp:write", "Change things");
+    const NOTES: Ability = Ability::new("notes", text!("Notes"));
+    const ADMIN: Ability = Ability::new("admin", text!("Administration"));
+    const WRITE: Ability = Ability::new("mcp:write", text!("Change things"));
 
     fn settings() -> Settings {
         Settings {

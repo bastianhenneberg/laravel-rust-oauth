@@ -15,7 +15,7 @@ const connection = {
     client: 'Claude Code',
     host: 'claude.ai',
     scopes: [
-        { name: 'notes', label: 'areas.notes' },
+        { name: 'notes', label: 'Notes' },
         { name: 'legacy', label: null },
     ],
     created_at: '2026-12-01T10:00:00Z',
@@ -34,7 +34,7 @@ describe.each(['de', 'en'])('connected agents (%s)', (locale) => {
     function mockPage() {
         vi.mocked(usePage).mockReturnValue({
             url: '/oauth/connections',
-            props: { locale, errors: {}, translations: { areas: { notes: 'Notizen' } } },
+            props: { locale, errors: {}, translations: { Notes: 'Notizen' } },
             flash: {},
         } as unknown as ReturnType<typeof usePage>);
     }

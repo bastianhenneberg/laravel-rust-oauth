@@ -46,8 +46,15 @@ describe.each(['de', 'en'])('connected agents (%s)', (locale) => {
         expect(screen.getByRole('heading', { name: t('connections.title') })).toBeTruthy();
         expect(screen.getByText('Claude Code')).toBeTruthy();
         expect(screen.getByText('claude.ai')).toBeTruthy();
-        expect(screen.getByText('Notizen')).toBeTruthy();
-        expect(screen.getByText('legacy')).toBeTruthy();
+        // In the column of its own, and under the agent's name where a narrow screen hides that column.
+        expect(screen.getByRole('columnheader', { name: t('connections.scopes') })).toBeTruthy();
+        for (const scope of ['Notizen', 'legacy']) {
+            const shown = screen.getAllByText(scope);
+            expect(shown.length).toBe(2);
+            expect(shown.filter((badge) => badge.closest('.md\\:hidden')).length).toBe(1);
+        }
+        const narrow = screen.getAllByText('Notizen').map((badge) => badge.closest('.md\\:hidden'));
+        expect(narrow.find(Boolean)?.textContent).toContain(t('connections.scopes'));
         expect(screen.getByText(t('connections.limit', { count: 20 }))).toBeTruthy();
         unmount();
 

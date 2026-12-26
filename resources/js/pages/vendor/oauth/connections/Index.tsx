@@ -19,7 +19,7 @@ import { type OAuthTableColumn, useDataTable } from '../../../../vendor/oauth/ui
 
 // The agents the signed-in person connected, each with what it may do and a button that ends it at once.
 export default function Index({ connections, limit }: PageProps<'vendor/oauth/connections/Index'>) {
-    const { t, label, locale } = useTranslation();
+    const { t, locale } = useTranslation();
     const DataTable = useDataTable();
     const { url } = usePage();
     const title = t('oauth.connections.title');
@@ -55,6 +55,11 @@ export default function Index({ connections, limit }: PageProps<'vendor/oauth/co
                 <div className="grid">
                     <span className="font-medium">{connection.client}</span>
                     {connection.host && <span className="text-xs text-muted-foreground">{connection.host}</span>}
+                    {/* Where the column of the scopes is hidden, they stand here under its name. */}
+                    <div className="mt-2 grid gap-1 md:hidden">
+                        <span className="text-xs text-muted-foreground">{t('oauth.connections.scopes')}</span>
+                        <Scopes scopes={connection.scopes} />
+                    </div>
                 </div>
             ),
         },
@@ -62,15 +67,7 @@ export default function Index({ connections, limit }: PageProps<'vendor/oauth/co
             id: 'scopes',
             header: t('oauth.connections.scopes'),
             showFrom: 'md',
-            cell: (connection) => (
-                <div className="flex flex-wrap gap-1">
-                    {connection.scopes.map((scope) => (
-                        <Badge key={scope.name} variant="secondary">
-                            {scope.label ? label(scope.label) : scope.name}
-                        </Badge>
-                    ))}
-                </div>
-            ),
+            cell: (connection) => <Scopes scopes={connection.scopes} />,
         },
         {
             id: 'connected',
@@ -141,6 +138,21 @@ export default function Index({ connections, limit }: PageProps<'vendor/oauth/co
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+        </div>
+    );
+}
+
+function Scopes({ scopes }: Pick<OauthListedConnection, 'scopes'>) {
+    const { label } = useTranslation();
+
+    return (
+        <div className="flex flex-wrap gap-1">
+            {scopes.map((scope) => (
+                // A badge is one line high and cuts off the rest: a long label takes a second line instead.
+                <Badge key={scope.name} variant="secondary" className="h-auto whitespace-normal">
+                    {scope.label ? label(scope.label) : scope.name}
+                </Badge>
+            ))}
         </div>
     );
 }

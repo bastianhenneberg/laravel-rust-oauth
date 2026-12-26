@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.12.1 – 2026-12-26
+
+### Fixed
+
+- On a narrow screen, the page of connected agents says what each agent may do, under its name; the column that says it
+  is hidden there. Run `laravel oauth:ui` to update the page.
+
 ## 0.12.0 – 2026-12-26
 
 The scopes are the abilities of `laravel-rust-api-tokens` 0.10, whose label is a `Text`, which only `text!("…")`

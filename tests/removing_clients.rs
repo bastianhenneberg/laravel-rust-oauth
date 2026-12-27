@@ -1,5 +1,5 @@
-//! The queries removing a holder's clients costs, with one client and with many, and the order it locks rows in. Its own
-//! binary, with this one test: `db::listen` hears every query of the process, also those of another test running at
+//! The queries removing a holder's clients costs, with one client and with many, and the order it locks rows in. Its
+//! own binary, with this one test: `db::listen` hears every query of the process, also those of another test running at
 //! the same time.
 
 mod common;

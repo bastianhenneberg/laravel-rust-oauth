@@ -504,7 +504,8 @@ async fn fresh_requests(
 
 /// The statements that make a trigger refuse the first `refusals` rows each `change` of `table` touches with `error`,
 /// such as an `INSERT`, and count each try
-/// in `refusals` outside the transaction that rolls back: a sequence on Postgres, a `MyISAM` table on MySQL and MariaDB.
+/// in `refusals` outside the transaction that rolls back: a sequence on Postgres, a `MyISAM` table on MySQL and
+/// MariaDB.
 fn counted_refusals(
     change: &str,
     table: &str,

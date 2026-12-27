@@ -172,6 +172,8 @@ client nobody owns, which gets no token:
 
 ```rust,no_run
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/holders.rs"));
+# use laravel::db;
+# use laravel::prelude::*;
 # use laravel_rust_oauth::Client;
 # async fn register(id: i64) -> laravel::Result<()> {
 let service = db::transaction(async |_| {

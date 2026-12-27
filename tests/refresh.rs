@@ -1,6 +1,6 @@
 mod common;
 
-use common::{User, agent, consent, exchange, token};
+use common::{NOTES, User, agent, consent, exchange, token};
 use laravel::testing::prelude::*;
 use laravel_rust_api_tokens::{ApiToken, HasApiTokens};
 use laravel_rust_oauth::events::{GrantRevoked, RevokedBecause};
@@ -292,6 +292,26 @@ async fn a_refresh_token_ends_at_the_moment_it_was_unused_too_long(app: Applicat
         refresh(&app, &client, &first["refresh_token"], None).await.json()["error"],
         "invalid_grant"
     );
+
+    Ok(())
+}
+
+/// The framework's `token_can` answers for the tokens of the application's own API, and an agent's token, which is for
+/// the resource alone, never gets as far as being asked.
+#[laravel::test(app = common::create)]
+async fn an_agents_token_opens_the_resource_and_not_the_applications_own_api(app: Application) -> laravel::Result<()> {
+    let (ada, _, tokens) = connected(&app, "notes mcp:write", &["notes", "mcp:write"]).await?;
+    let agents = tokens["access_token"].as_str().unwrap_or_default();
+
+    app.get("/mcp").token(agents).await.assert_ok();
+    app.get("/api/me").token(agents).await.assert_unauthorized();
+
+    let own = ada.create_token("Script").abilities([NOTES]).await?;
+    app.get("/api/me")
+        .token(own.plain_text_token.expose())
+        .await
+        .assert_ok()
+        .assert_json(json!([true, false]));
 
     Ok(())
 }

@@ -5,7 +5,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use laravel::auth::{Authenticatable, RememberToken};
+use laravel::auth::{Authenticatable, Authenticate, RememberToken};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
 #[cfg(feature = "ui")]
@@ -16,7 +16,7 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 #[cfg(feature = "ui")]
 use laravel::view::Html;
-use laravel_rust_api_tokens::{Abilities, Ability, ApiTokensServiceProvider, HasApiTokens, USER, text};
+use laravel_rust_api_tokens::{Abilities, Ability, ApiTokenGuard, ApiTokensServiceProvider, HasApiTokens, USER, text};
 use laravel_rust_oauth::{Client, OAuthServiceProvider};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -201,6 +201,12 @@ pub fn on_its_own_connections(oauth: OAuthServiceProvider) -> ApplicationBuilder
                             Err(rejection) => Err(rejection.into_error()),
                         },
                     );
+                    // The application's own API beside it, with what the framework says the token may do there.
+                    route
+                        .get("/api/me", async |user: Authenticated<User>| {
+                            Json([NOTES, WRITE].map(|ability| user.token_can(ability.name())))
+                        })
+                        .middleware(Authenticate::via::<ApiTokenGuard<User>>());
                 })
                 .api_prefix("");
             routing.web(|route| {

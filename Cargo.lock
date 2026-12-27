@@ -650,21 +650,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crc"
-version = "3.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5eb8a2a1cd12ab0d987a5d5e825195d372001a4094a0376319d5a0ad71c1ba0d"
-dependencies = [
- "crc-catalog",
-]
-
-[[package]]
-name = "crc-catalog"
-version = "2.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
-
-[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1864,7 +1849,7 @@ name = "laravel-rust-api-tokens"
 version = "0.11.0"
 dependencies = [
  "anyhow",
- "crc",
+ "crc32fast",
  "form_urlencoded",
  "laravel-rust",
  "laravel-rust-cache",
@@ -2380,15 +2365,14 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-support"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b35db01fb85f9766be331aef694875260777b7c5b95e21a5fd99580abbb58b9"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.4",
  "hex",
  "serde",
  "sha2 0.11.3",
  "subtle",
+ "url",
 ]
 
 [[package]]

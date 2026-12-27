@@ -44,7 +44,6 @@ mod error;
 pub mod events;
 mod grant;
 mod holders;
-mod host;
 mod listeners;
 mod menu;
 mod messages;
@@ -62,6 +61,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 use laravel_rust_api_tokens::{Ability, HasApiTokens};
+use laravel_rust_support::TrustedHosts;
 
 pub use authorize::{Approval, Refusal, destroy as refuse, show as authorize, store as approve};
 pub use client::{Client, ClientKind, NewClient, PendingClient};
@@ -137,7 +137,7 @@ impl OAuthServiceProvider {
     /// who sends another `Host` has the server describe itself as that host.
     #[must_use]
     pub fn trust_hosts(mut self, hosts: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.settings.trusted_hosts = host::TrustedHosts::new(hosts);
+        self.settings.trusted_hosts = TrustedHosts::new(hosts);
         self
     }
 

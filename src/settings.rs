@@ -4,8 +4,7 @@ use std::time::Duration;
 
 use laravel::config::app::App;
 use laravel_rust_api_tokens::Ability;
-
-use crate::host::TrustedHosts;
+use laravel_rust_support::TrustedHosts;
 
 /// The provider's choices, registered as a service.
 #[derive(Debug, Clone)]

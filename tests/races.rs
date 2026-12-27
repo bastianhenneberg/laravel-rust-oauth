@@ -240,11 +240,13 @@ async fn a_code_exchanged_while_its_client_is_removed_is_gone(_app: Application)
 /// The removal locked the codes there were and waits for a token when another person allows the agent and exchanges
 /// their code. MySQL and MariaDB lock the gap where a new code would go, so there it waits for the removal.
 #[laravel::test(app = beside_the_test_database)]
+#[expect(clippy::print_stderr, reason = "a test that runs nothing on this database says so")]
 async fn a_client_removed_while_a_new_code_comes_and_is_exchanged_goes_with_its_grant(
     _app: Application,
 ) -> laravel::Result<()> {
     on_own_database("oauth_races_new_code_", async |app| {
         if driver()? != Driver::Postgres {
+            eprintln!("skipped except on Postgres: MySQL and MariaDB let no new code come while a removal holds the codes");
             return Ok(());
         }
         let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;

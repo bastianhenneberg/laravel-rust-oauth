@@ -166,6 +166,25 @@ Client::remove_acting_for_holder(&account).await?; // all of them at once, the s
 # fn main() {}
 ```
 
+A client isn't tied to its holder by a foreign key. Where a holder can be deleted while a client for it is made, make
+the client in a transaction that locks the holder first, as deleting it does, and find it gone instead of leaving a
+client nobody owns, which gets no token:
+
+```rust,no_run
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/doctests/holders.rs"));
+# use laravel_rust_oauth::Client;
+# async fn register(id: i64) -> laravel::Result<()> {
+let service = db::transaction(async |_| {
+    let account = ServiceAccount::query().lock_for_update().find_or_fail(id).await?;
+
+    Client::acting_for(&account, "Nightly import")?.await
+})
+.await?;
+# Ok(())
+# }
+# fn main() {}
+```
+
 or with `laravel oauth:client`, `oauth:client "Nightly import" --acting-for service_account:7`, `oauth:clients`,
 `oauth:rotate-secret` and `oauth:delete-client`.
 
@@ -325,11 +344,11 @@ to do.
   locks a token through its holder can still meet a request that locked it by its key; the database ends one of them. A
   grant that ends looks for its token first; where cleaning up took it and it was the newest of all, they lock the end
   of the table instead, where an exchange stores its own token, and end one of the two as well. A token request and the
-  end of a grant start again by themselves, up to three times in all; a transaction of yours around `Grant::revoke` and
-  the one in which your application deletes a holder are yours to repeat: `db::transaction_with_attempts(3, …)`.
-  Deleting a person takes their tokens before their unused codes, removing a client the other way round: when the person
-  has an unused code for that very client, the two can deadlock, on PostgreSQL too, and the database ends one of them.
-  Call `Client::remove` again when it fails so.
+  end of a grant start again by themselves, up to three times in all, and so do removing clients and giving one a new
+  secret: deleting a person takes their tokens before their unused codes, removing a client the other way round, so when
+  the person has an unused code for that very client, the two can deadlock, on PostgreSQL too. A transaction of yours
+  around any of these and the one in which your application deletes a holder are yours to repeat:
+  `db::transaction_with_attempts(3, …)`.
 - **Requests wait in the session.** At most ten wait at once, each half an hour. As the session is written back whole
   after every request, two tabs opening the consent page in the same moment may lose one of their requests; the person
   starts the sign-in again. A page sent twice at the same moment gives one code, through the cache: with several

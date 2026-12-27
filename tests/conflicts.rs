@@ -1,6 +1,7 @@
 //! Requests that meet others in the database, each on a connection of its own as the application runs them: two
 //! first requests for one agent that names itself by its metadata document, and an exchange, a script's token request
-//! and a refresh the database keeps ending for a conflict, ends for one twice, or refuses for something else.
+//! and a refresh the database keeps ending for a conflict, ends for one twice, or refuses for something else. So are a
+//! change of clients and the end of an expired grant.
 
 mod common;
 mod own_database;
@@ -10,7 +11,8 @@ use laravel::db::{self, AssertSqlSafe, Driver};
 use laravel::http::client;
 use laravel::task;
 use laravel::testing::prelude::*;
-use laravel_rust_oauth::Client;
+use laravel_rust_api_tokens::ApiToken;
+use laravel_rust_oauth::{Client, Grant};
 use own_database::{OwnDatabase, beside_the_test_database};
 use serde_json::json;
 
@@ -274,6 +276,148 @@ async fn a_request_the_database_refuses_for_anything_but_a_conflict_is_a_server_
     Ok(())
 }
 
+#[laravel::test(app = beside_the_test_database)]
+async fn a_change_of_clients_is_tried_three_times_when_the_database_ends_it_for_a_conflict(
+    _app: Application,
+) -> laravel::Result<()> {
+    let Some(database) = OwnDatabase::make("oauth_conflicts_clients_").await? else {
+        return Ok(());
+    };
+
+    let app = database.application();
+    let changed = app
+        .scope(async || {
+            app.command("migrate --force").await.assert_successful();
+            let mut changed = Vec::new();
+            for change in ClientChange::ALL {
+                for (refusals, error, expected) in [
+                    (2, CONFLICT, (true, 3)),
+                    (3, CONFLICT, (false, 3)),
+                    (1, DUPLICATE, (false, 1)),
+                ] {
+                    changed.push((change, refusals, change.refused(&app, refusals, error).await?, expected));
+                }
+            }
+            Ok::<_, laravel::Error>(changed)
+        })
+        .await;
+    drop(app);
+    database.drop().await?;
+
+    for (change, refusals, (succeeded, tried, grants), (succeeds, tries)) in changed? {
+        assert_eq!(
+            (succeeded, tried),
+            (succeeds, tries),
+            "{change:?} refused {refusals} times"
+        );
+        assert_eq!(
+            grants,
+            u64::from(!succeeds),
+            "{change:?} refused {refusals} times ends the grant or leaves it"
+        );
+    }
+
+    Ok(())
+}
+
+/// A change of a script's client that ends its grant.
+#[derive(Debug, Clone, Copy)]
+enum ClientChange {
+    RotateSecret,
+    Remove,
+    RemoveAllOfTheHolder,
+}
+
+impl ClientChange {
+    const ALL: [Self; 3] = [Self::RotateSecret, Self::Remove, Self::RemoveAllOfTheHolder];
+
+    /// Makes the change on a new client with a token, whose row the database refuses to change with `error` the first
+    /// `refusals` times: whether it succeeded, how often it was tried, and the grants the client has afterwards.
+    async fn refused(
+        self,
+        app: &Application,
+        refusals: i64,
+        error: (&str, &str, u16),
+    ) -> laravel::Result<(bool, i64, u64)> {
+        let import = ServiceAccount::named("Import").await?;
+        let mut nightly = Client::acting_for(&import, "Nightly")?.await?;
+        let secret = nightly
+            .secret
+            .as_ref()
+            .map_or_default(|secret| secret.expose().to_owned());
+        let form = [
+            ("grant_type", "client_credentials"),
+            ("client_id", nightly.client.client_id.as_str()),
+            ("client_secret", secret.as_str()),
+            ("resource", RESOURCE),
+        ];
+        token(app, &form).await.assert_ok();
+        let granted = Grant::query().filter(Grant::oauth_client_id.eq(nightly.client.id));
+
+        let statement = match self {
+            Self::RotateSecret => "UPDATE",
+            Self::Remove | Self::RemoveAllOfTheHolder => "DELETE",
+        };
+        for statement in counted_refusals(statement, "oauth_clients", refusals, error)? {
+            run(&statement).await?;
+        }
+        let succeeded = match self {
+            Self::RotateSecret => nightly.client.rotate_secret().await.is_ok(),
+            Self::Remove => nightly.client.remove().await.is_ok_and(|removed| removed),
+            Self::RemoveAllOfTheHolder => Client::remove_acting_for_holder(&import)
+                .await
+                .is_ok_and(|removed| removed == 1),
+        };
+
+        Ok((
+            succeeded,
+            tried_and_dropped("oauth_clients").await?,
+            granted.count().await?,
+        ))
+    }
+}
+
+#[laravel::test(app = beside_the_test_database)]
+async fn cleaning_up_ends_an_expired_grant_with_its_token_or_not_at_all(_app: Application) -> laravel::Result<()> {
+    let Some(database) = OwnDatabase::make("oauth_conflicts_pruning_").await? else {
+        return Ok(());
+    };
+
+    let app = database.application();
+    let pruned = app
+        .scope(async || {
+            app.command("migrate --force").await.assert_successful();
+            let ada = User::named("Ada").await?;
+            let client = agent().await?;
+            let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+            exchange(&app, &client, &code).await.assert_ok();
+            app.travel(91.days());
+
+            let mut pruned = Vec::new();
+            for refusals in [3, 2] {
+                for statement in counted_refusals("DELETE", "api_tokens", refusals, CONFLICT)? {
+                    run(&statement).await?;
+                }
+                let succeeded = laravel_rust_oauth::prune().await.is_ok();
+                let tried = tried_and_dropped("api_tokens").await?;
+                pruned.push((
+                    succeeded,
+                    tried,
+                    Grant::query().count().await?,
+                    ApiToken::query().count().await?,
+                ));
+            }
+            Ok::<_, laravel::Error>(pruned)
+        })
+        .await;
+    drop(app);
+    database.drop().await?;
+
+    assert_eq!(pruned?, [(false, 3, 1, 1), (true, 3, 0, 0)]);
+
+    Ok(())
+}
+
 /// A deadlock, which a request is tried again for: the SQLSTATE on Postgres, and the SQLSTATE and error number on MySQL
 /// and MariaDB.
 const CONFLICT: (&str, &str, u16) = ("40P01", "40001", 1213);
@@ -290,7 +434,7 @@ async fn each_request_refused(
     let mut answered = Vec::new();
     for (request, refused, form) in fresh_requests(app).await? {
         let form: Vec<(&str, &str)> = form.iter().map(|(name, value)| (*name, value.as_str())).collect();
-        for statement in counted_refusals(refused, refusals, error)? {
+        for statement in counted_refusals("INSERT", refused, refusals, error)? {
             run(&statement).await?;
         }
         let answer = token(app, &form).await;
@@ -358,9 +502,11 @@ async fn fresh_requests(
     ])
 }
 
-/// The statements that make a trigger refuse the first `refusals` new rows of `table` with `error`, and count each try
+/// The statements that make a trigger refuse the first `refusals` rows each `change` of `table` touches with `error`,
+/// such as an `INSERT`, and count each try
 /// in `refusals` outside the transaction that rolls back: a sequence on Postgres, a `MyISAM` table on MySQL and MariaDB.
 fn counted_refusals(
+    change: &str,
     table: &str,
     refusals: i64,
     (state, mysql_state, errno): (&str, &str, u16),
@@ -371,15 +517,15 @@ fn counted_refusals(
             format!(
                 "CREATE OR REPLACE FUNCTION refused() RETURNS trigger LANGUAGE plpgsql AS \
                  $$ BEGIN IF nextval('refusals') <= {refusals} THEN \
-                 RAISE EXCEPTION 'refused' USING ERRCODE = '{state}'; END IF; RETURN NEW; END $$"
+                 RAISE EXCEPTION 'refused' USING ERRCODE = '{state}'; END IF; RETURN COALESCE(NEW, OLD); END $$"
             ),
-            format!("CREATE TRIGGER refused BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION refused()"),
+            format!("CREATE TRIGGER refused BEFORE {change} ON {table} FOR EACH ROW EXECUTE FUNCTION refused()"),
         ],
         _ => vec![
             "CREATE TABLE refusals (tried bigint NOT NULL) ENGINE = MyISAM".to_owned(),
             "INSERT INTO refusals (tried) VALUES (0)".to_owned(),
             format!(
-                "CREATE TRIGGER refused BEFORE INSERT ON {table} FOR EACH ROW BEGIN \
+                "CREATE TRIGGER refused BEFORE {change} ON {table} FOR EACH ROW BEGIN \
                  UPDATE refusals SET tried = tried + 1; \
                  IF (SELECT tried FROM refusals) <= {refusals} THEN \
                  SIGNAL SQLSTATE '{mysql_state}' SET MYSQL_ERRNO = {errno}; END IF; END"

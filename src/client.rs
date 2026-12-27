@@ -19,7 +19,7 @@ use laravel_rust_api_tokens::{HasApiTokens, stored_holder_id};
 use laravel_rust_support::random_token;
 use serde::{Deserialize, Serialize};
 
-use crate::attempt::Attempt;
+use crate::attempt::{Attempt, CONFLICT_ATTEMPTS};
 use crate::events::{ClientDeleted, ClientRegistered, ClientSecretRotated, RevokedBecause};
 use crate::grant::{AuthorizationCode, Grant};
 use crate::holders::Holder;
@@ -223,6 +223,10 @@ impl Client {
 
     /// Gives a confidential client a new secret; the old one stops working at once.
     ///
+    /// Tried up to three times when the database ends it for a conflict with another change at the same time, and only
+    /// once inside a transaction of yours, which is yours to repeat. So are [`remove`](Self::remove) and
+    /// [`remove_acting_for_holder`](Self::remove_acting_for_holder).
+    ///
     /// # Errors
     ///
     /// `404` for a client that isn't confidential or was removed meanwhile, or when the secret can't be stored.
@@ -233,7 +237,7 @@ impl Client {
         let mut attempt = 1;
         loop {
             let seen = Seen::given_to(vec![self.clone()]).await?;
-            let rotated = Box::pin(db::transaction(async |_| {
+            let rotated = Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
                 let Attempt::Done(held) = seen.hold(&itself, attempt).await? else {
                     return Ok(Attempt::Again);
                 };
@@ -278,7 +282,7 @@ impl Client {
         let mut attempt = 1;
         loop {
             let seen = Seen::given_to(vec![self.clone()]).await?;
-            let removed = Box::pin(db::transaction(async |_| {
+            let removed = Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
                 let Attempt::Done(held) = seen.hold(&itself, attempt).await? else {
                     return Ok(Attempt::Again);
                 };
@@ -342,7 +346,7 @@ impl Client {
                 return Ok(0);
             }
             let seen = Seen::given_to(clients).await?;
-            let removed = Box::pin(db::transaction(async |_| {
+            let removed = Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
                 let Attempt::Done(held) = seen.hold(&acting, attempt).await? else {
                     return Ok(Attempt::Again);
                 };

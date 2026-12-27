@@ -11,7 +11,7 @@ use laravel::time::Timestamp;
 use laravel_rust_api_tokens::{Ability, ApiToken};
 use serde::Serialize;
 
-use crate::attempt::Attempt;
+use crate::attempt::{Attempt, CONFLICT_ATTEMPTS};
 use crate::client::{Client, ClientKind};
 use crate::error::OAuthError;
 use crate::events::{AccessGranted, GrantRevoked, RevokedBecause};
@@ -271,9 +271,6 @@ async fn end_grant_of_a_used_code(gave: Option<i64>) -> laravel::Result<()> {
 
     Ok(())
 }
-
-/// How often a change is tried when the database ends it for a conflict.
-const CONFLICT_ATTEMPTS: u32 = 3;
 
 /// Whether the database ended the transaction for a conflict with another at the same time: a deadlock, a
 /// serialization failure, a lock it waited for in vain, a row changed since it was read (MySQL and MariaDB) or a
@@ -856,6 +853,20 @@ impl Grant {
         })
     }
 
+    /// Ends the grant, which expired, with its access token and without telling anyone. Returns whether this call ended
+    /// it.
+    async fn clear(self) -> laravel::Result<bool> {
+        Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
+            let Some(Held { grant, .. }) = Grant::hold(self.clone()).await? else {
+                return Ok(false);
+            };
+            grant.end_quietly().await?;
+
+            Ok(true)
+        }))
+        .await
+    }
+
     /// Deletes the grant and revokes its access token, without telling anyone: for a grant that is replaced.
     async fn end_quietly(self) -> laravel::Result<()> {
         let token = self.api_token_id;
@@ -898,8 +909,7 @@ pub async fn prune() -> laravel::Result<u64> {
         .await?;
     let mut grants = 0;
     for grant in Grant::query().filter(Grant::expires_at.lt(before)).get().await? {
-        grant.end_quietly().await?;
-        grants += 1;
+        grants += u64::from(grant.clear().await?);
     }
     let documents = Client::query()
         .filter(

@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.13.0 – 2026-12-27
+
+The package runs on `laravel-rust` 0.7, and changes of clients start again by themselves when they meet another
+change.
+
+### Upgrading
+
+This release requires `laravel-rust` 0.7. Upgrade the application to it first, as its `docs/upgrade.md` describes for
+0.6 and 0.7, and raise this dependency to `0.13` in the same step, with `laravel-rust-api-tokens` at 0.11 and
+`laravel-rust-mcp-access` at 0.16 if you use it: an application on `laravel-rust` 0.7 can't use a package built for
+0.5. With `ui`, run `laravel oauth:ui`, then `laravel wayfinder:generate`, as after every update.
+
+- No table and no route parameter of this package has another name: the framework's new rules for plurals and
+  singulars (its 0.6) don't touch them. Look at your own models and resource routes, as its `docs/upgrade.md` says.
+- Code of yours that called `Client::remove` again after a deadlock can go. A transaction of yours around it is still
+  yours to repeat.
+- Listeners that act in the transaction of `ClientDeleted`, `ClientSecretRotated` and `GrantRevoked` may run once per
+  attempt when clients change, too, as they did when a grant was revoked. What they write in the database is rolled
+  back with the attempt.
+
+### Fixed
+
+- `Client::rotate_secret`, `remove` and `remove_acting_for_holder` are tried up to three times when the database ends
+  them for a conflict, such as a deadlock with the deletion of a person who has an unused code for the client. They
+  failed with a server error.
+- `prune` and `oauth:prune` end an expired grant and its access token in one transaction, in the order every change of
+  a grant locks them. A failure in between left the token without its grant.
+
+### Changed
+
+- The rule for `trust_hosts` is `TrustedHosts` of `laravel-rust-support` 0.3, which `laravel-rust-mcp-access` uses,
+  too. Every issuer stays as it was.
+- `PlainSecret` and `MenuItem` are those of `laravel-rust-support` 0.3.
+- The guide says how to make a client for a holder that may be deleted at the same moment.
+
 ## 0.12.1 – 2026-12-26
 
 ### Fixed

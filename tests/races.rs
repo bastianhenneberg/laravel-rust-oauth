@@ -246,7 +246,9 @@ async fn a_client_removed_while_a_new_code_comes_and_is_exchanged_goes_with_its_
 ) -> laravel::Result<()> {
     on_own_database("oauth_races_new_code_", async |app| {
         if driver()? != Driver::Postgres {
-            eprintln!("skipped except on Postgres: MySQL and MariaDB let no new code come while a removal holds the codes");
+            eprintln!(
+                "skipped except on Postgres: MySQL and MariaDB let no new code come while a removal holds the codes"
+            );
             return Ok(());
         }
         let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;

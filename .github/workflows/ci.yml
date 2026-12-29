@@ -64,7 +64,9 @@ jobs:
                   RUSTDOCFLAGS: -D warnings
             # Builds the packaged crate on its own, as crates.io will.
             - name: Package
-              run: cargo package --locked --features laravel-rust/database-postgres
+              run: |
+                  cargo package --locked --features laravel-rust/database-postgres
+                  cargo package --locked --features laravel-rust/database-postgres,ui
 
     # The SQL is meant for every database the framework supports: the tests run on MySQL, MariaDB and SQLite as well,
     # PostgreSQL being the Rust job's.
@@ -134,6 +136,14 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
             - name: Lint
               run: cargo clippy --all-targets --no-default-features --locked -- -D warnings
+            # The library with each set of features an application may pick, without what the tests bring along.
+            # `ui` includes `typescript`.
+            - name: Lint each set of features
+              run: |
+                  for features in '' ,typescript ,ui; do
+                      cargo clippy --lib --no-default-features \
+                          --features "laravel-rust/database-postgres$features" --locked -- -D warnings
+                  done
             - name: Test
               run: cargo test --no-default-features --locked
 
@@ -239,7 +249,7 @@ jobs:
             - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
               with:
                   toolchain: '1.99'
-            - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+            - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
               with:
                   tool: cargo-shear@1.14.1
             # A crate nothing uses, or a source file no `mod` line reaches.

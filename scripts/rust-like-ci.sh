@@ -60,10 +60,15 @@ docker run --rm --network "$run" --user "$(id -u):$(id -g)" \
         step cargo clippy --all-targets --all-features --locked -- -D warnings
         step cargo test --all-features --locked
         step cargo clippy --all-targets --no-default-features --locked -- -D warnings
+        for features in "" ,typescript ,ui; do
+            step cargo clippy --lib --no-default-features --features "laravel-rust/database-postgres$features" \
+                --locked -- -D warnings
+        done
         step cargo test --no-default-features --locked
         DATABASE_URL=mysql://root:root@mysql:3306/laravel step cargo test --all-features --locked
         DATABASE_URL=mariadb://root:root@mariadb:3306/laravel step cargo test --all-features --locked
         DATABASE_URL="sqlite:///tmp/oauth.sqlite?mode=rwc" step cargo test --all-features --locked
         RUSTDOCFLAGS="-D warnings" step cargo doc --no-deps --all-features --features laravel-rust/database-postgres --locked
         step cargo package --locked --features laravel-rust/database-postgres
+        step cargo package --locked --features laravel-rust/database-postgres,ui
     '

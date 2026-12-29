@@ -892,14 +892,21 @@ async fn revoke_token(id: Option<i64>) -> laravel::Result<()> {
 pub async fn prune() -> laravel::Result<u64> {
     let keep_unused_clients_for = laravel::resolve::<Settings>().await?.keep_unused_clients_for;
     let before = laravel::now().minus(1.hours()).timestamp();
-    let codes = AuthorizationCode::query()
-        .filter(AuthorizationCode::expires_at.lt(before))
-        .delete()
-        .await?;
-    let refresh_tokens = RefreshToken::query()
-        .filter(RefreshToken::expires_at.lt(before))
-        .delete()
-        .await?;
+    // Found by their end, the rows are locked in another order than by whoever ends their grant or deletes their holder.
+    let codes = db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
+        AuthorizationCode::query()
+            .filter(AuthorizationCode::expires_at.lt(before))
+            .delete()
+            .await
+    })
+    .await?;
+    let refresh_tokens = db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
+        RefreshToken::query()
+            .filter(RefreshToken::expires_at.lt(before))
+            .delete()
+            .await
+    })
+    .await?;
     let mut grants = 0;
     for grant in Grant::query().filter(Grant::expires_at.lt(before)).get().await? {
         grants += u64::from(grant.clear().await?);

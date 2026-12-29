@@ -418,6 +418,45 @@ async fn cleaning_up_ends_an_expired_grant_with_its_token_or_not_at_all(_app: Ap
     Ok(())
 }
 
+#[laravel::test(app = beside_the_test_database)]
+async fn cleaning_up_codes_and_refresh_tokens_starts_again_after_a_conflict(_app: Application) -> laravel::Result<()> {
+    let Some(database) = OwnDatabase::make("oauth_conflicts_expired_").await? else {
+        return Ok(());
+    };
+
+    let app = database.application();
+    let pruned = app
+        .scope(async || {
+            app.command("migrate --force").await.assert_successful();
+            let ada = User::named("Ada").await?;
+            let client = agent().await?;
+
+            let mut pruned = Vec::new();
+            for table in ["oauth_authorization_codes", "oauth_refresh_tokens"] {
+                let code = consent(&app, &ada, &client, "notes", &["notes"]).await;
+                exchange(&app, &client, &code).await.assert_ok();
+                app.travel(91.days());
+                for statement in counted_refusals("DELETE", table, 2, CONFLICT)? {
+                    run(&statement).await?;
+                }
+                let succeeded = laravel_rust_oauth::prune().await.is_ok();
+                pruned.push((
+                    succeeded,
+                    tried_and_dropped(table).await?,
+                    db::table(table).count().await?,
+                ));
+            }
+            Ok::<_, laravel::Error>(pruned)
+        })
+        .await;
+    drop(app);
+    database.drop().await?;
+
+    assert_eq!(pruned?, [(true, 3, 0), (true, 3, 0)]);
+
+    Ok(())
+}
+
 /// A deadlock, which a request is tried again for: the SQLSTATE on Postgres, and the SQLSTATE and error number on MySQL
 /// and MariaDB.
 const CONFLICT: (&str, &str, u16) = ("40P01", "40001", 1213);

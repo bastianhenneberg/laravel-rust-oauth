@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.14.0 – 2026-12-29
+
+Deleting a person no longer waits for the codes of everyone else on MySQL and MariaDB.
+
+### Upgrading
+
+Raise this dependency to `0.14` and run `laravel migrate`: a migration adds two indexes, on the holder of
+`oauth_authorization_codes` and on `expires_at` of `oauth_refresh_tokens`. Both tables stay small, as `oauth:prune`
+clears them. `laravel-rust-api-tokens` stays at 0.11 and `laravel-rust-mcp-access` at 0.16.
+
+**Delete people with up to three attempts**, as the guide says: put the deletion and `forget_token_holder()` in
+`db::transaction_with_attempts(3, …)`. With the new indexes, MySQL and MariaDB may end a deletion for a deadlock (error
+1213) more often than before when it meets another change, such as `oauth:prune`. A transaction with a single attempt
+then fails, and the person stays.
+
+### Fixed
+
+- On MySQL and MariaDB, deleting a person locked the authorization codes of everyone, because the table had no index on
+  the holder. The deletion waited for whoever exchanged a code at that moment, and MariaDB ended it with error 1020 when
+  `oauth:prune` cleaned up at the same time. A deadlock stays possible, so the transaction around the deletion is still
+  yours to repeat (see Upgrading).
+- `oauth:prune` finds the refresh tokens past their end by an index instead of reading the whole table.
+- `oauth:prune` tries deleting the codes and refresh tokens past their end up to three times when the database ends it
+  for a conflict, as it did already for the grants. It gave up at the first.
+- The guide says that `laravel feature:purge` without names switches the server on again.
+
+### Changed
+
+- Whether an error is a conflict between transactions is told by `is_transaction_conflict` of `laravel-rust-support`
+  0.3.1. The same errors count as before.
+
 ## 0.13.0 – 2026-12-27
 
 The package runs on `laravel-rust` 0.7, and changes of clients start again by themselves when they meet another

@@ -210,6 +210,11 @@ laravel::feature::deactivate(laravel_rust_oauth::authorization_server).await?;
 # }
 ```
 
+`laravel feature:purge` without names deletes the stored value of every flag, this one's too. The flag is then back at
+its default, so a server that was switched off answers again. To clean up in a deployment, run
+`laravel feature:purge --except-defined`, which deletes only the flags the application no longer defines, or keep this
+one with `--except oauth`.
+
 `laravel_rust_oauth::menu().await?` lists the page of connected agents for your menu, with its label key, link and flag,
 and nothing while the server is off.
 

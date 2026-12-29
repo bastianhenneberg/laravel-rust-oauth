@@ -9,6 +9,7 @@ use laravel::model::{create, model, update};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel_rust_api_tokens::{Ability, ApiToken};
+use laravel_rust_support::is_transaction_conflict;
 use serde::Serialize;
 
 use crate::attempt::{Attempt, CONFLICT_ATTEMPTS};
@@ -279,15 +280,7 @@ fn is_a_conflict(error: &laravel::Error) -> bool {
     error
         .downcast_ref::<db::DatabaseError>()
         .and_then(db::DatabaseError::as_server_error)
-        .is_some_and(|server| {
-            matches!(
-                server.kind,
-                db::ErrorKind::Deadlock
-                    | db::ErrorKind::SerializationFailure
-                    | db::ErrorKind::Busy
-                    | db::ErrorKind::Locked
-            ) || matches!(server.mysql_errno, Some(1020 | 1205 | 1213))
-        })
+        .is_some_and(|server| is_transaction_conflict(server.code.as_deref(), server.mysql_errno))
 }
 
 /// `grant_type=client_credentials`: a confidential client gets a token for its own holder, as far as the holder may

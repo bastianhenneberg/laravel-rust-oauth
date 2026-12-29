@@ -2367,9 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-support"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5341cbb493614e79852d707138d3865ddcbed90ccba3f87a047702bf9fa826e2"
+version = "0.3.1"
 dependencies = [
  "getrandom 0.4.4",
  "hex",

@@ -982,6 +982,53 @@ async fn a_person_deleted_after_a_later_exchange_takes_the_new_grant_along(_app:
     .await
 }
 
+/// Bob's code is in use, as while it is exchanged, when Ada is deleted: her codes go without waiting for his.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_person_is_deleted_without_waiting_for_the_code_of_another(_app: Application) -> laravel::Result<()> {
+    on_own_database("oauth_races_other_code_", async |app| {
+        let (ada, agent, _refresh_token) = a_person_with_an_agent(app).await?;
+        laravel::cache::flush().await?;
+        a_person_with_an_agent(app).await?;
+        // By its key, as MySQL and MariaDB lock every row an update looks at.
+        let bobs_code = db::table("oauth_authorization_codes")
+            .filter(db::col("holder_id").ne(ada.id))
+            .value::<i64>("id")
+            .await?;
+        let (held, deleted) = (AtomicBool::new(false), AtomicBool::new(false));
+
+        let holding = db::transaction(async |_| {
+            db::query!("UPDATE oauth_authorization_codes SET used_at = NULL WHERE id = {bobs_code}")
+                .statement()
+                .await?;
+            held.store(true, Ordering::SeqCst);
+            for _ in 0..100 {
+                if deleted.load(Ordering::SeqCst) {
+                    return Ok(true);
+                }
+                laravel::task::sleep(20.milliseconds()).await;
+            }
+
+            Ok(false)
+        });
+        let deleting = async {
+            while !held.load(Ordering::SeqCst) {
+                laravel::task::sleep(20.milliseconds()).await;
+            }
+            let gone = delete_person(&ada).await;
+            deleted.store(true, Ordering::SeqCst);
+            gone
+        };
+        let (went_meanwhile, gone) = Box::pin(async { laravel::task::join!(holding, deleting) }).await;
+
+        gone?;
+        assert!(went_meanwhile?, "the deletion waited for another person's code");
+        assert_eq!(grants_of(&agent).await?, 0);
+        assert_eq!(db::table("oauth_authorization_codes").count().await?, 1);
+        Ok(())
+    })
+    .await
+}
+
 #[laravel::test(app = beside_the_test_database)]
 async fn a_new_code_waits_for_a_grant_that_ends_without_holding_what_its_end_takes(
     _app: Application,

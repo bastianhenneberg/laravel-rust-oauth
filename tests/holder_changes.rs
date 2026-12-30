@@ -56,6 +56,34 @@ async fn a_consent_given_while_the_password_changes_gives_no_code(_app: Applicat
     .await
 }
 
+/// The deletion holds the person's codes and waits for the person, and the consent holds the person and waits to store
+/// its code: MySQL and MariaDB end the consent, which starts again and finds nobody.
+#[laravel::test(app = beside_the_test_database)]
+async fn a_consent_given_while_its_person_is_deleted_gives_nothing_that_works(
+    _app: Application,
+) -> laravel::Result<()> {
+    on_own_database("oauth_changes_deleted_", async |app| {
+        let ada = User::named("Ada").await?;
+        let client = agent().await?;
+        let (page, authorization) = consent_page(app, &ada, &client).await;
+
+        let (approved, deleted, _) = Box::pin(race_from(
+            stop::ahead_once_held,
+            approve(app, &ada, &page, &authorization),
+            delete(&ada),
+        ))
+        .await?;
+
+        deleted?;
+        if !approved.status().is_success() {
+            approved.assert_status(400);
+            assert_eq!(approved.json()["error"], "expired");
+        }
+        assert_nothing_works_for(app, &client, &ada, &approved).await
+    })
+    .await
+}
+
 #[laravel::test(app = beside_the_test_database)]
 async fn a_code_exchanged_while_the_password_changes_leaves_nothing_that_works(
     _app: Application,
@@ -194,13 +222,33 @@ async fn switch_off(id: i64) -> laravel::Result<()> {
     .await
 }
 
-/// Runs `issue` until it stops after reading what its holder may give, then `change` until it is done or has waited
-/// a second for a row, then lets `issue` go on. Both answers, and whether `change` waited.
+/// A person deleted by an application that takes their tokens before it holds them, and tries again.
+async fn delete(person: &User) -> laravel::Result<()> {
+    db::transaction_with_attempts(3, async |_| {
+        person.forget_token_holder().await?;
+        person.clone().delete().await?;
+
+        Ok(())
+    })
+    .await
+}
+
+/// [`race_from`] the stop after `issue` read what its holder may give.
 async fn race<B>(
     issue: impl Future<Output = TestResponse>,
     change: impl Future<Output = laravel::Result<B>>,
 ) -> laravel::Result<(TestResponse, laravel::Result<B>, bool)> {
-    stop::ahead();
+    race_from(stop::ahead, issue, change).await
+}
+
+/// Runs `issue` until the stop that `ahead` sets, then `change` until it is done or has waited
+/// a second for a row, then lets `issue` go on. Both answers, and whether `change` waited.
+async fn race_from<B>(
+    ahead: fn(),
+    issue: impl Future<Output = TestResponse>,
+    change: impl Future<Output = laravel::Result<B>>,
+) -> laravel::Result<(TestResponse, laravel::Result<B>, bool)> {
+    ahead();
     let changed = AtomicBool::new(false);
 
     let changing = async {

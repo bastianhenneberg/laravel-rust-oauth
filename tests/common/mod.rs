@@ -66,7 +66,9 @@ impl HasApiTokens for User {
         if kind != USER {
             return Ok(None);
         }
-        User::query().filter(User::id.eq(id)).lock_for_update().first().await
+        let held = User::query().filter(User::id.eq(id)).lock_for_update().first().await;
+        stop::holding().await;
+        held
     }
 
     fn token_holder_id(&self) -> i64 {
@@ -96,6 +98,7 @@ pub mod stop {
     use laravel::testing::prelude::*;
 
     static AHEAD: AtomicBool = AtomicBool::new(false);
+    static ONCE_HELD: AtomicBool = AtomicBool::new(false);
     static STOPPED: AtomicBool = AtomicBool::new(false);
     static GO_ON: AtomicBool = AtomicBool::new(false);
 
@@ -105,19 +108,36 @@ pub mod stop {
         AHEAD.store(true, Ordering::SeqCst);
     }
 
+    /// The stop of [`ahead`], but where the person's row is held.
+    pub fn ahead_once_held() {
+        ahead();
+        AHEAD.store(false, Ordering::SeqCst);
+        ONCE_HELD.store(true, Ordering::SeqCst);
+    }
+
     pub fn stopped() -> bool {
         STOPPED.load(Ordering::SeqCst)
     }
 
     pub fn go_on() {
         AHEAD.store(false, Ordering::SeqCst);
+        ONCE_HELD.store(false, Ordering::SeqCst);
         GO_ON.store(true, Ordering::SeqCst);
     }
 
     pub(super) async fn here() {
-        if !AHEAD.swap(false, Ordering::SeqCst) {
-            return;
+        if AHEAD.swap(false, Ordering::SeqCst) {
+            stop().await;
         }
+    }
+
+    pub(super) async fn holding() {
+        if ONCE_HELD.swap(false, Ordering::SeqCst) {
+            stop().await;
+        }
+    }
+
+    async fn stop() {
         STOPPED.store(true, Ordering::SeqCst);
         for _ in 0..1000 {
             if GO_ON.load(Ordering::SeqCst) {

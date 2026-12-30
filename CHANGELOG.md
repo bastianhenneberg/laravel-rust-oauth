@@ -12,7 +12,8 @@ Nothing given at the moment a person's password changes, or a holder is switched
 
 Raise `laravel-rust-api-tokens` to 0.11.1 and implement `hold_token_holder` on the user and on the service account, with
 the row locked, as its CHANGELOG shows: every way of issuing holds the holder with it first. Without it nothing is
-locked, and a change committed while a token is issued is still missed.
+locked, and a change committed while a token is issued is still missed. Its CHANGELOG also says when to read the clock
+for `tokens_valid_since`: a code given meanwhile outlives a moment read too early, even where tokens are revoked.
 
 ### Security
 

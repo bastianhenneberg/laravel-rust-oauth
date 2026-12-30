@@ -283,14 +283,16 @@ A consent, an exchange, a refresh and a client's own token request each hold the
 with `hold_token_holder` of `laravel-rust-api-tokens`, before the code, the grant or the client. A new password that
 comes at that very moment then waits for the token, and ends it with its grant, or comes first, and the request finds
 the holder changed. Implement `hold_token_holder` with the row locked, on the user and on the service account, as that
-guide shows; by default it locks nothing.
+guide shows; by default it locks nothing. Whatever writes the moment `tokens_valid_since` returns reads the clock only
+once it holds the holder's row: a moment read before waiting for a code or a token comes before it, and the grant lives
+on, also where the person's tokens are revoked, as a code not yet exchanged isn't one of them.
 
 # Deleting a holder
 
-Clients, grants and authorization codes keep their holder's kind and key, as tokens do. Where a holder is deleted,
-call `forget_token_holder()` from `laravel-rust-api-tokens` in the same transaction: the grants the holder gave end
-(`GrantRevoked` with the reason `HolderDeleted`), the clients acting for it are removed (`ClientDeleted`), and its
-codes not yet exchanged are deleted.
+Clients, grants and authorization codes keep their holder's kind and key, as tokens do. Where a holder is deleted, hold
+its row and then call `forget_token_holder()` from `laravel-rust-api-tokens` in the same transaction: the grants the
+holder gave end (`GrantRevoked` with the reason `HolderDeleted`), the clients acting for it are removed
+(`ClientDeleted`), and its codes not yet exchanged are deleted.
 
 To remove a holder's clients without deleting the holder, call `Client::remove_acting_for_holder`: it removes them all
 in one transaction, as `forget_token_holder()` does, with the same queries for one client as for many, where `remove`

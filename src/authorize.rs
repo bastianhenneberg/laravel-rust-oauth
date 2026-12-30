@@ -27,6 +27,7 @@ use laravel_rust_api_tokens::Text;
 use laravel_rust_support::random_token;
 use serde::{Deserialize, Serialize};
 
+use crate::attempt::CONFLICT_ATTEMPTS;
 use crate::client::{Client, ClientKind};
 use crate::document;
 use crate::error::OAuthError;
@@ -297,15 +298,16 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
         scopes,
     };
     // The person as they stand now, held as a new password of theirs holds them: their sign-in changed since this
-    // request read them, so it gives no code, or the change waits until the code is stored and then outdates it.
-    let code = db::transaction(async |_| {
+    // request read them, so it gives no code, or the change waits until the code is stored and then outdates it. It
+    // starts again when the database ends it for a conflict, such as with a deletion that holds their codes already.
+    let code = db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
         let standing = (holders.hold_person)(consent.holder.clone()).await?;
         if standing.is_none_or(|standing| !standing.may_use_tokens || standing.changed_after(person.tokens_valid_since))
         {
             return Ok(None);
         }
 
-        Ok(Some(grant::issue_code(&client, consent).await?))
+        Ok(Some(grant::issue_code(&client, consent.clone()).await?))
     })
     .await?;
     let Some(code) = code else {

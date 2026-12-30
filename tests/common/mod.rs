@@ -61,6 +61,14 @@ impl HasApiTokens for User {
         User::query().find(id).await
     }
 
+    // The row locked, as the API tokens' guide tells an application: a new password waits for a token being issued.
+    async fn hold_token_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+        if kind != USER {
+            return Ok(None);
+        }
+        User::query().filter(User::id.eq(id)).lock_for_update().first().await
+    }
+
     fn token_holder_id(&self) -> i64 {
         self.id
     }
@@ -73,8 +81,50 @@ impl HasApiTokens for User {
         std::future::ready(Ok(self.credentials_changed_at))
     }
 
-    fn may_grant(&self, ability: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(*ability != ADMIN || self.is_admin))
+    async fn may_grant(&self, ability: &Ability) -> laravel::Result<bool> {
+        stop::here().await;
+        Ok(*ability != ADMIN || self.is_admin)
+    }
+}
+
+/// A stop for tests of a change at the same moment as a token is issued: the first `may_grant` after
+/// [`stop::ahead`], asked when a token is issued or a person consents, waits until [`stop::go_on`], at most ten
+/// seconds, so a test that forgets to let it go on fails instead of hanging.
+pub mod stop {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use laravel::testing::prelude::*;
+
+    static AHEAD: AtomicBool = AtomicBool::new(false);
+    static STOPPED: AtomicBool = AtomicBool::new(false);
+    static GO_ON: AtomicBool = AtomicBool::new(false);
+
+    pub fn ahead() {
+        STOPPED.store(false, Ordering::SeqCst);
+        GO_ON.store(false, Ordering::SeqCst);
+        AHEAD.store(true, Ordering::SeqCst);
+    }
+
+    pub fn stopped() -> bool {
+        STOPPED.load(Ordering::SeqCst)
+    }
+
+    pub fn go_on() {
+        AHEAD.store(false, Ordering::SeqCst);
+        GO_ON.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) async fn here() {
+        if !AHEAD.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        STOPPED.store(true, Ordering::SeqCst);
+        for _ in 0..1000 {
+            if GO_ON.load(Ordering::SeqCst) {
+                return;
+            }
+            laravel::task::sleep(10.milliseconds()).await;
+        }
     }
 }
 
@@ -106,6 +156,17 @@ impl HasApiTokens for ServiceAccount {
         ServiceAccount::query().find(id).await
     }
 
+    async fn hold_token_holder(kind: &str, id: i64) -> laravel::Result<Option<Self>> {
+        if kind != SERVICE {
+            return Ok(None);
+        }
+        ServiceAccount::query()
+            .filter(ServiceAccount::id.eq(id))
+            .lock_for_update()
+            .first()
+            .await
+    }
+
     fn holder_kind(&self) -> &'static str {
         SERVICE
     }
@@ -118,8 +179,9 @@ impl HasApiTokens for ServiceAccount {
         std::future::ready(Ok(self.is_active))
     }
 
-    fn may_grant(&self, ability: &Ability) -> impl Future<Output = laravel::Result<bool>> + Send {
-        std::future::ready(Ok(*ability != ADMIN))
+    async fn may_grant(&self, ability: &Ability) -> laravel::Result<bool> {
+        stop::here().await;
+        Ok(*ability != ADMIN)
     }
 }
 

@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use laravel::cache;
+use laravel::db;
 use laravel::http::client::reqwest::Url;
 use laravel::http::header::{CACHE_CONTROL, X_FRAME_OPTIONS};
 #[cfg(feature = "ui")]
@@ -295,7 +296,21 @@ pub async fn store(session: Session, input: ValidRequest<Approval>) -> laravel::
         resource: pending.resource,
         scopes,
     };
-    let code = grant::issue_code(&client, consent).await?;
+    // The person as they stand now, held as a new password of theirs holds them: their sign-in changed since this
+    // request read them, so it gives no code, or the change waits until the code is stored and then outdates it.
+    let code = db::transaction(async |_| {
+        let standing = (holders.hold_person)(consent.holder.clone()).await?;
+        if standing.is_none_or(|standing| !standing.may_use_tokens || standing.changed_after(person.tokens_valid_since))
+        {
+            return Ok(None);
+        }
+
+        Ok(Some(grant::issue_code(&client, consent).await?))
+    })
+    .await?;
+    let Some(code) = code else {
+        return Ok(untrusted(&request, Untrusted::Expired));
+    };
     let back = Back {
         redirect_uri: pending.redirect_uri,
         state: pending.state,

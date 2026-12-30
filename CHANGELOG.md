@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.14.1 – 2026-12-31
+
+Nothing given at the moment a person's password changes, or a holder is switched off, outlives the change.
+
+### Upgrading
+
+Raise `laravel-rust-api-tokens` to 0.11.1 and implement `hold_token_holder` on the user and on the service account, with
+the row locked, as its CHANGELOG shows: every way of issuing holds the holder with it first. Without it nothing is
+locked, and a change committed while a token is issued is still missed.
+
+### Security
+
+- A consent, a code exchanged, a refresh or a client's own token request read its holder, and the token or code came a
+  moment later. A new password committed in between didn't stop it: the code or token came after the change, and the
+  grant lived on. On PostgreSQL a refresh at that moment kept its new access token until it expired; on MySQL and
+  MariaDB an exchanged code kept its grant. Each of them now holds the holder first in its transaction, before the
+  code, the grant or the client: a new password or a switch off that comes at that moment waits and then ends what
+  was given, or comes first and the request finds it. A consent whose person's credentials changed since the page was
+  answered gives no code and says the request expired.
+
 ## 0.14.0 – 2026-12-29
 
 Deleting a person no longer waits for the codes of everyone else on MySQL and MariaDB.

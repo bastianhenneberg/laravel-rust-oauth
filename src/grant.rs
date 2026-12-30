@@ -16,7 +16,7 @@ use crate::attempt::{Attempt, CONFLICT_ATTEMPTS};
 use crate::client::{Client, ClientKind};
 use crate::error::OAuthError;
 use crate::events::{AccessGranted, GrantRevoked, RevokedBecause};
-use crate::holders::{Holder, Holders, Issue, Issued, Issuer, Refused};
+use crate::holders::{Holder, Holders, Issue, Issued, Issuer, Refused, Services};
 use crate::pkce;
 use crate::scope;
 use crate::secret::{self, PlainSecret, SecretHash};
@@ -157,10 +157,27 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
     let settings = laravel::resolve::<Settings>().await?;
     let holders = *laravel::resolve::<Holders>().await?;
 
+    // Read before the transaction, for whom it holds first: the person, as a new password of theirs does.
+    let Some(seen) = AuthorizationCode::query()
+        .filter(AuthorizationCode::code_hash.eq(SecretHash::of(asked.code)))
+        .filter(AuthorizationCode::oauth_client_id.eq(client.id))
+        .first()
+        .await?
+    else {
+        return Ok(Err(OAuthError::InvalidGrant));
+    };
+    let holder = Holder {
+        kind: seen.holder_type,
+        id: seen.holder_id,
+    };
+
     // MySQL and MariaDB lock the gap where a person's first grant would go: two first codes exchanged at once each take
     // that lock, and each waits for the other to insert. The database ends one of them, which starts again and counts
     // the other's grant.
     let exchanged = Box::pin(db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
+        let Some(standing) = (holders.hold_person)(holder.clone()).await? else {
+            return Ok(Err(OAuthError::InvalidGrant.into()));
+        };
         let Some(mut code) = AuthorizationCode::query()
             .filter(AuthorizationCode::code_hash.eq(SecretHash::of(asked.code)))
             .filter(AuthorizationCode::oauth_client_id.eq(client.id))
@@ -191,21 +208,16 @@ pub(crate) async fn exchange(client: &Client, asked: Exchange<'_>) -> Answer {
             return Ok(Err(OAuthError::InvalidTarget.into()));
         }
 
-        let holder = Holder {
-            kind: code.holder_type.clone(),
-            id: code.holder_id,
-        };
         // Asked again here, under the lock: several pages answered at once each passed the count before any of them
         // was exchanged.
-        let valid_since = (holders.people_valid_since)(holder.clone()).await?;
-        if Grant::count_lasting_locked(&holder, valid_since).await? >= settings.max_grants_per_holder {
+        if Grant::count_lasting_locked(&holder, standing.tokens_valid_since).await? >= settings.max_grants_per_holder {
             return Ok(Err(OAuthError::InvalidGrant.into()));
         }
         let scopes = scope::from_names(&code.scopes.0, &settings);
         let given_at = code.created_at;
         let Ok(grant) = start(
             client,
-            holder,
+            holder.clone(),
             &code.resource,
             &scopes,
             &settings,
@@ -289,7 +301,7 @@ fn is_a_conflict(error: &laravel::Error) -> bool {
 pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, resource: &str) -> Answer {
     let settings = laravel::resolve::<Settings>().await?;
     let holders = *laravel::resolve::<Holders>().await?;
-    let (Some(holder), Some(services)) = (client.holder(), holders.services.map(|services| services.issue)) else {
+    let (Some(holder), Some(services)) = (client.holder(), holders.services) else {
         return Ok(Err(OAuthError::UnauthorizedClient));
     };
 
@@ -309,7 +321,7 @@ pub(crate) async fn client_credentials(client: &Client, scopes: Vec<Ability>, re
 async fn client_credentials_once(
     client: &Client,
     holder: &Holder,
-    services: Issuer,
+    services: Services,
     scopes: &[Ability],
     resource: &str,
     settings: &Settings,
@@ -321,6 +333,19 @@ async fn client_credentials_once(
         .first()
         .await?;
     Box::pin(db::transaction(async |_| {
+        // The holder first, as a new password or switching it off locks it. A holder that went takes its clients
+        // along: then this client is gone too, which is what it is told.
+        if (services.hold)(holder.clone()).await?.is_none() {
+            let gone = Client::query()
+                .find(client.id)
+                .await?
+                .is_none_or(|current| current.secret_hash != client.secret_hash);
+            return Ok(Attempt::Done(Err(if gone {
+                OAuthError::InvalidClient { basic: false }
+            } else {
+                OAuthError::UnauthorizedClient
+            })));
+        }
         let held = match seen {
             Some(seen) => match Grant::hold(seen).await? {
                 Some(Held {
@@ -359,7 +384,7 @@ async fn client_credentials_once(
                     given_at: laravel::now().timestamp(),
                     ..grant.issue(client, scopes, settings)
                 };
-                match services(holder.clone(), issue).await? {
+                match (services.issue)(holder.clone(), issue).await? {
                     Ok(issued) => {
                         let mut started = Started { grant, issued };
                         started.hold_new_token().await?;
@@ -373,7 +398,7 @@ async fn client_credentials_once(
                     grant.end_quietly().await?;
                 }
                 let now = laravel::now().timestamp();
-                start(client, holder.clone(), resource, scopes, settings, services, now).await?
+                start(client, holder.clone(), resource, scopes, settings, services.issue, now).await?
             }
         };
         let started = match started {
@@ -422,11 +447,11 @@ pub(crate) struct Refresh<'a> {
 /// was used ends the whole grant (OAuth 2.1 §4.3.1).
 pub(crate) async fn refresh(client: &Client, asked: Refresh<'_>) -> Answer {
     let settings = laravel::resolve::<Settings>().await?;
-    let people = laravel::resolve::<Holders>().await?.people;
+    let holders = *laravel::resolve::<Holders>().await?;
 
     let mut conflicts = 0;
     loop {
-        let attempt = Box::pin(refresh_once(client, &asked, people, &settings)).await;
+        let attempt = Box::pin(refresh_once(client, &asked, holders, &settings)).await;
         if let Some(answer) = answered(attempt, &mut conflicts)? {
             return Ok(answer);
         }
@@ -437,7 +462,7 @@ pub(crate) async fn refresh(client: &Client, asked: Refresh<'_>) -> Answer {
 async fn refresh_once(
     client: &Client,
     asked: &Refresh<'_>,
-    people: Issuer,
+    holders: Holders,
     settings: &Settings,
 ) -> laravel::Result<Attempt<Result<Tokens, OAuthError>>> {
     let Some(seen) = RefreshToken::query()
@@ -454,6 +479,9 @@ async fn refresh_once(
         return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
     }
     Box::pin(db::transaction(async |_| {
+        if (holders.hold_person)(grant.holder()).await?.is_none() {
+            return Ok(Attempt::Done(Err(OAuthError::InvalidGrant)));
+        }
         let grant = match Grant::hold(grant).await? {
             Some(Held {
                 grant,
@@ -488,7 +516,7 @@ async fn refresh_once(
         };
 
         let issue = grant.issue(client, &scopes, settings);
-        let issued = match people(grant.holder(), issue).await? {
+        let issued = match (holders.people)(grant.holder(), issue).await? {
             Ok(issued) => issued,
             Err(Refused::Older) => {
                 grant.revoke(RevokedBecause::CredentialsChanged).await?;

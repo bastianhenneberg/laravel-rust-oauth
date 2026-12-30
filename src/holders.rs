@@ -56,8 +56,30 @@ pub(crate) type Issuer = fn(Holder, Issue) -> Boxed<'static, Result<Issued, Refu
 /// Whether there is a holder stored as kind and key, of the type that knows it.
 pub(crate) type Finder = fn(Holder) -> Boxed<'static, bool>;
 
-/// When the credentials of the holder stored as kind and key last changed; `None` for one that isn't found.
-pub(crate) type ValidSince = fn(Holder) -> Boxed<'static, Option<Timestamp>>;
+/// Holds the holder stored as kind and key, its row locked until the transaction ends, and tells where it stands;
+/// `None` for one that isn't found. Every transaction that issues for a holder takes this lock first, before any other,
+/// as a new password takes the same row first: one of the two waits for the other.
+pub(crate) type Hold = fn(Holder) -> Boxed<'static, Option<Standing>>;
+
+/// Where a holder stands, read under its lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Standing {
+    /// Whether its tokens may work.
+    pub(crate) may_use_tokens: bool,
+    /// When its credentials last changed, such as at a new password.
+    pub(crate) tokens_valid_since: Option<Timestamp>,
+}
+
+impl Standing {
+    /// Whether its credentials changed later than `read`, when a request read the holder. Later, not other: a
+    /// holder in memory may keep the moment more precisely than the database.
+    pub(crate) fn changed_after(&self, read: Option<Timestamp>) -> bool {
+        match (self.tokens_valid_since, read) {
+            (Some(now), Some(read)) => now > read,
+            (now, _) => now.is_some(),
+        }
+    }
+}
 
 /// The functions that know the holders of clients acting on their own.
 #[derive(Clone, Copy)]
@@ -66,6 +88,8 @@ pub(crate) struct Services {
     pub(crate) issue: Issuer,
     /// Finds one, to register a client acting for it.
     pub(crate) exists: Finder,
+    /// Holds one, first in a token request of its client.
+    pub(crate) hold: Hold,
 }
 
 /// The functions that know the application's holder types.
@@ -75,8 +99,8 @@ pub(crate) struct Holders {
     pub(crate) signed_in: for<'a> fn(&'a Request, &'a [Ability]) -> Boxed<'a, Option<Person>>,
     /// Issues for people, who consented in the browser.
     pub(crate) people: Issuer,
-    /// When a person's credentials last changed.
-    pub(crate) people_valid_since: ValidSince,
+    /// Holds a person, first in a transaction that issues for them.
+    pub(crate) hold_person: Hold,
     /// The holders of clients acting on their own, when the application has any.
     pub(crate) services: Option<Services>,
 }
@@ -94,7 +118,7 @@ impl Holders {
         Self {
             signed_in: |request, scopes| Box::pin(signed_in::<U>(request, scopes)),
             people: |holder, issue| Box::pin(issue_for::<U>(holder, issue)),
-            people_valid_since: |holder| Box::pin(valid_since::<U>(holder)),
+            hold_person: |holder| Box::pin(hold::<U>(holder)),
             services: None,
         }
     }
@@ -104,6 +128,7 @@ impl Holders {
             services: Some(Services {
                 issue: |holder, issue| Box::pin(issue_for::<S>(holder, issue)),
                 exists: |holder| Box::pin(exists::<S>(holder)),
+                hold: |holder| Box::pin(hold::<S>(holder)),
             }),
             ..self
         }
@@ -140,13 +165,19 @@ async fn exists<H: HasApiTokens>(holder: Holder) -> laravel::Result<bool> {
     Ok(holder.find::<H>().await?.is_some())
 }
 
-async fn valid_since<H: HasApiTokens>(holder: Holder) -> laravel::Result<Option<Timestamp>> {
-    match holder.find::<H>().await? {
-        Some(found) => found.tokens_valid_since().await,
-        None => Ok(None),
-    }
+async fn hold<H: HasApiTokens>(holder: Holder) -> laravel::Result<Option<Standing>> {
+    let Some(held) = holder.hold::<H>().await? else {
+        return Ok(None);
+    };
+
+    Ok(Some(Standing {
+        may_use_tokens: held.may_use_tokens().await?,
+        tokens_valid_since: held.tokens_valid_since().await?,
+    }))
 }
 
+/// Issues for `holder`. The transaction that calls it holds the holder already, with [`Hold`], so this plain read sees
+/// the row as it is now, on MySQL and MariaDB too, whose snapshot starts only after that lock.
 async fn issue_for<H: HasApiTokens>(holder: Holder, issue: Issue) -> laravel::Result<Result<Issued, Refused>> {
     let Some(found) = holder.find::<H>().await? else {
         return Ok(Err(Refused::Holder));

@@ -279,6 +279,12 @@ Revoking the person's tokens when the password changes, with a listener for `Pas
 `laravel-rust-authentication` that calls `user.revoke_tokens()`, still ends their grants at once and tidies them away;
 the [guide of laravel-rust-api-tokens](https://docs.rs/laravel-rust-api-tokens) has both.
 
+A consent, an exchange, a refresh and a client's own token request each hold their holder first in their transaction,
+with `hold_token_holder` of `laravel-rust-api-tokens`, before the code, the grant or the client. A new password that
+comes at that very moment then waits for the token, and ends it with its grant, or comes first, and the request finds
+the holder changed. Implement `hold_token_holder` with the row locked, on the user and on the service account, as that
+guide shows; by default it locks nothing.
+
 # Deleting a holder
 
 Clients, grants and authorization codes keep their holder's kind and key, as tokens do. Where a holder is deleted,

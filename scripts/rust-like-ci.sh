@@ -61,8 +61,10 @@ docker run --rm --network "$run" --user "$(id -u):$(id -g)" \
         step cargo test --all-features --locked
         step cargo clippy --all-targets --no-default-features --locked -- -D warnings
         for features in "" ,typescript ,ui; do
-            step cargo clippy --lib --no-default-features --features "laravel-rust/database-postgres$features" \
-                --locked -- -D warnings
+            for targets in --lib --all-targets; do
+                step cargo clippy "$targets" --no-default-features \
+                    --features "laravel-rust/database-postgres$features" --locked -- -D warnings
+            done
         done
         step cargo test --no-default-features --locked
         DATABASE_URL=mysql://root:root@mysql:3306/laravel step cargo test --all-features --locked

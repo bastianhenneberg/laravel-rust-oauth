@@ -136,13 +136,15 @@ jobs:
             - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
             - name: Lint
               run: cargo clippy --all-targets --no-default-features --locked -- -D warnings
-            # The library with each set of features an application may pick, without what the tests bring along.
-            # `ui` includes `typescript`.
+            # Each set of features an application may pick: the library without what the tests bring along, and then
+            # the tests too, as one may use something only one of the sets has. `ui` includes `typescript`.
             - name: Lint each set of features
               run: |
                   for features in '' ,typescript ,ui; do
-                      cargo clippy --lib --no-default-features \
-                          --features "laravel-rust/database-postgres$features" --locked -- -D warnings
+                      for targets in --lib --all-targets; do
+                          cargo clippy "$targets" --no-default-features \
+                              --features "laravel-rust/database-postgres$features" --locked -- -D warnings
+                      done
                   done
             - name: Test
               run: cargo test --no-default-features --locked

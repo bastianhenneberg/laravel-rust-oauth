@@ -920,7 +920,8 @@ async fn revoke_token(id: Option<i64>) -> laravel::Result<()> {
 pub async fn prune() -> laravel::Result<u64> {
     let keep_unused_clients_for = laravel::resolve::<Settings>().await?.keep_unused_clients_for;
     let before = laravel::now().minus(1.hours()).timestamp();
-    // Found by their end, the rows are locked in another order than by whoever ends their grant or deletes their holder.
+    // Found by their end, the rows are locked in another order than by whoever ends their grant or deletes their
+    // holder.
     let codes = db::transaction_with_attempts(CONFLICT_ATTEMPTS, async |_| {
         AuthorizationCode::query()
             .filter(AuthorizationCode::expires_at.lt(before))

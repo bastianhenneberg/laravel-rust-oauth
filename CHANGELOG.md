@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/).
 
+## 0.14.2 – 2027-01-02
+
+An agent's long name stays inside the consent page and the list of connected agents.
+
+### Upgrading
+
+With `ui`, run `laravel oauth:ui`, as after every update. No table changes.
+
+### Fixed
+
+- A name without a space, which the agent chooses itself, breaks. It made the consent page wider than a phone, the list
+  of agents scroll sideways, and ran out of the question before disconnecting. Long titles break, too.
+- The changelog dates 0.14.1 to the day it was released.
+
 ## 0.14.1 – 2026-12-30
 
 Nothing given at the moment a person's password changes, or a holder is switched off, outlives the change.

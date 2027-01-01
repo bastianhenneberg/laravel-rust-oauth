@@ -23,7 +23,7 @@ export function DecisionFrame({
                 <div className="flex flex-col items-center gap-4 text-center">
                     {Logo && <Logo className="h-16 w-auto" />}
                     <h1 className="text-xl font-medium text-balance wrap-anywhere">{title}</h1>
-                    {description && <p className="text-sm text-muted-foreground">{description}</p>}
+                    {description && <p className="text-sm text-muted-foreground wrap-anywhere">{description}</p>}
                 </div>
                 {children}
             </div>

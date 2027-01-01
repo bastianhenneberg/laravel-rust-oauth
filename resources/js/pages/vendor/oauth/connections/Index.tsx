@@ -52,8 +52,8 @@ export default function Index({ connections, limit }: PageProps<'vendor/oauth/co
             id: 'agent',
             header: t('oauth.connections.agent'),
             cell: (connection) => (
-                <div className="grid">
-                    <span className="font-medium">{connection.client}</span>
+                <div className="grid min-w-32">
+                    <span className="font-medium wrap-anywhere">{connection.client}</span>
                     {connection.host && <span className="text-xs text-muted-foreground">{connection.host}</span>}
                     {/* Where the column of the scopes is hidden, they stand here under its name. */}
                     <div className="mt-2 grid gap-1 md:hidden">
@@ -124,7 +124,9 @@ export default function Index({ connections, limit }: PageProps<'vendor/oauth/co
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>
-                            {t('oauth.connections.confirm_title', { client: leaving?.client ?? '' })}
+                            <span className="wrap-anywhere">
+                                {t('oauth.connections.confirm_title', { client: leaving?.client ?? '' })}
+                            </span>
                         </DialogTitle>
                         <DialogDescription>{t('oauth.connections.confirm_description')}</DialogDescription>
                     </DialogHeader>
